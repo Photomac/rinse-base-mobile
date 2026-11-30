@@ -66,7 +66,23 @@ check('not paused: no line', U.pausedText(moved, null, TZ, words, 'en-US', NOW),
 check('finished: no line, whatever the column says', U.pausedText({ ...moved, status: 'completed' }, '2026-11-16T21:40:00Z', TZ, words, 'en-US', NOW), null)
 // 6:30 PM Phoenix on 11/16 is 01:30Z on 11/17: the clean's own zone decides the day
 const lateSameDay = { ...clean, scheduled_start: '2026-11-17T01:30:00Z' }
-check("a later time the same day (in the clean's zone) is not \"finishing\"", U.finishingAt(lateSameDay, TZ, NOW), null)
+check("a later time the same day (in the clean's zone) is not \"finishing\"", U.finishingAt(lateSameDay, '2026-11-16T21:40:00Z', TZ, NOW), null)
+
+// Moved counts from the day it was paused, not from today (CKS TRANQUIL #172,
+// 11/30): paused Sun 11/29 1:42 PM, moved to Mon 11/30 2:00 PM. On Monday the
+// crew read "Paused. The office sets the day it gets finished."
+const tranquil = { status: 'in_progress', job_type: 'clean', scheduled_start: '2026-11-30T21:00:00Z' }   // Mon 2:00 PM Phoenix
+const PAUSED = '2026-11-29T20:42:41Z'                                                                      // Sun 1:42 PM
+const SUN_EVE = new Date('2026-11-30T01:30:00Z'), MON_AM = new Date('2026-11-30T16:47:00Z'), TUE_AM = new Date('2026-12-01T16:00:00Z')
+check('moved: the day it was moved to', U.movedTo(tranquil, PAUSED, TZ), tranquil.scheduled_start)
+check('the evening it was paused: "finishing Mon 2:00 PM"', U.pausedText(tranquil, PAUSED, TZ, words, 'en-US', SUN_EVE), 'Paused · finishing Mon 2:00 PM')
+check('on the day it was moved to: still "finishing Mon 2:00 PM", not plain "Paused"', U.pausedText(tranquil, PAUSED, TZ, words, 'en-US', MON_AM), 'Paused · finishing Mon 2:00 PM')
+check('…so the clean screen hides "The office sets the day" (it needs finishingAt null)', U.finishingAt(tranquil, PAUSED, TZ, MON_AM), tranquil.scheduled_start)
+check('the day after it was due: not "finishing" any more', [U.finishingAt(tranquil, PAUSED, TZ, TUE_AM), U.movedTo(tranquil, PAUSED, TZ)], [null, tranquil.scheduled_start])
+check('never moved off the day it was paused: nothing', [U.movedTo(clean, '2026-11-16T21:40:00Z', TZ), U.finishingAt(clean, '2026-11-16T21:40:00Z', TZ, new Date('2026-11-15T16:00:00Z'))], [null, null])
+check('no pause time, or one that cannot be read: not moved', [U.movedTo(tranquil, null, TZ), U.movedTo(tranquil, 'soon', TZ)], [null, null])
+check("the pause's day is in the clean's zone: 6:30 PM Sun (01:30Z Mon) is still Sunday", U.movedTo(tranquil, '2026-11-30T01:30:00Z', TZ), tranquil.scheduled_start)
+check('the clean screen passes the pause time to finishingAt', read('src/screens/JobDetailScreen.tsx').includes('{!finishingAt(job, unfinishedAt, clockOf(job.client_addresses)) && ('), true)
 
 // ── The pause note on the time list ─────────────────────────────────────────
 const tEn = k => translations.en[k], tEs = k => translations.es[k], tPt = k => translations.pt[k]

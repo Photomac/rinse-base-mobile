@@ -53,13 +53,28 @@ function ymdIn(d: Date, tz: string): string {
   }
 }
 
-/** Where a paused clean carries on: its start, when the office has moved it
- *  to a later day than today (in its zone). null while it hasn't been moved. */
-export function finishingAt(job: Clean, tz: string, now: Date = new Date()): string | null {
-  if (!job.scheduled_start) return null
+/** The day the office moved a paused clean to: its start, when that falls on
+ *  a later day (in its zone) than the day it was paused. null when it was
+ *  never moved off that day.
+ *
+ *  Measured from the pause, not from today (CKS TRANQUIL #172, 11/30): paused
+ *  Sun, moved to Mon 2 PM, and on Monday the crew read "Paused. The office
+ *  sets the day it gets finished." because Monday was no longer after today.
+ *  The web app's src/lib/cleanUnfinished.ts movedTo is the same rule. */
+export function movedTo(job: Clean, unfinishedAt: string | null | undefined, tz: string): string | null {
+  if (!job.scheduled_start || !unfinishedAt) return null
   const at = new Date(job.scheduled_start)
-  if (Number.isNaN(at.getTime())) return null
-  return ymdIn(at, tz) > ymdIn(now, tz) ? job.scheduled_start : null
+  const paused = new Date(unfinishedAt)
+  if (Number.isNaN(at.getTime()) || Number.isNaN(paused.getTime())) return null
+  return ymdIn(at, tz) > ymdIn(paused, tz) ? job.scheduled_start : null
+}
+
+/** Where a paused clean carries on: the day it was moved to, while that day
+ *  is today or ahead. null when it was never moved, or that day went by. */
+export function finishingAt(job: Clean, unfinishedAt: string | null | undefined, tz: string, now: Date = new Date()): string | null {
+  const at = movedTo(job, unfinishedAt, tz)
+  if (!at) return null
+  return ymdIn(new Date(at), tz) >= ymdIn(now, tz) ? at : null
 }
 
 /** "Tue 9:30 AM" in the clean's zone and the crew's language. */
@@ -74,13 +89,13 @@ export function shortWhen(at: string, tz: string, locale = 'en-US'): string {
   }
 }
 
-/** The paused line: "Paused · finishing Tue 9:30 AM", or "Paused" until the
- *  office sets the day. */
+/** The paused line: "Paused · finishing Tue 9:30 AM" (on that day too), or
+ *  "Paused" until the office sets the day. */
 export function pausedText(
   job: Clean, unfinishedAt: string | null | undefined, tz: string,
   words: { paused: string; finishing: string }, locale = 'en-US', now: Date = new Date(),
 ): string | null {
   if (!isPausedClean(job, unfinishedAt)) return null
-  const at = finishingAt(job, tz, now)
+  const at = finishingAt(job, unfinishedAt, tz, now)
   return at ? `${words.paused} · ${words.finishing} ${shortWhen(at, tz, locale)}` : words.paused
 }
