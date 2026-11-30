@@ -3135,7 +3135,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
                   <Text style={[styles.timeEntryText, { color: '#92400E', fontWeight: '700' }]}>
                     ⏸ {pausedText(job, unfinishedAt, clockOf(job.client_addresses), { paused: t('paused'), finishing: t('paused_finishing') }, locale)}
                   </Text>
-                  {!finishingAt(job, clockOf(job.client_addresses)) && (
+                  {!finishingAt(job, unfinishedAt, clockOf(job.client_addresses)) && (
                     <Text style={[styles.timeEntryText, { color: '#92400E', marginTop: 2 }]}>{t('paused_clean_banner')}</Text>
                   )}
                 </View>
