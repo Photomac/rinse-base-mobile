@@ -21,6 +21,14 @@ interface Props {
 // money handed out → loaded onto the machine card → spent → left over.
 // "Spent" is derived from the card balances; a mismatch banner shows when the
 // handed-out cash isn't fully accounted for (loaded + pouch ≠ given).
+//
+// A company that pays the laundromat in cash (tenants.laundry_cash_only,
+// rinsebase-app 20261130210043_laundry_cash_only; True Shine 2026-11-30) gets
+// two amounts instead: Cash in (cash_given) and Cash out (cash_in_pouch),
+// spent = in − out. A run with cash already entered keeps the form it was
+// filled in on (laundry_runs.cash_only); one with none follows the company.
+// The save sends cash_only so the completion gate asks for the same form.
+// Reading the switch fails to the card form, as before the switch.
 export function LaundryRunScreen({ job, user, onBack }: Props) {
   const { t } = useLang()
   const tenantId = user?.tenant_id || job.tenant_id
@@ -34,13 +42,28 @@ export function LaundryRunScreen({ job, user, onBack }: Props) {
   const [bagsOffice, setBagsOffice] = useState(0)
   const [bagsMat, setBagsMat] = useState(0)
   const [existingUserId, setExistingUserId] = useState<string | null>(null)
+  // The row's own form once it has cash on it (null: no row, or no cash yet).
+  const [rowCashOnly, setRowCashOnly] = useState<boolean | null>(null)
+  const [companyCashOnly, setCompanyCashOnly] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
 
   useEffect(() => {
-    supabase.from('laundry_runs').select('*').eq('job_id', job.id).maybeSingle().then(({ data }) => {
+    // The company's switch, read beside the run so the form doesn't flip after
+    // it shows. Any failure reads as the card form.
+    const company = Promise.resolve(
+      supabase.from('tenants').select('laundry_cash_only').eq('id', tenantId).maybeSingle()
+    ).then(({ data, error }) => !error && (data as any)?.laundry_cash_only === true, () => false)
+    const run = Promise.resolve(
+      supabase.from('laundry_runs').select('*').eq('job_id', job.id).maybeSingle()
+    ).then(({ data }) => data, () => null)
+    Promise.all([company, run]).then(([cashOnly, data]) => {
+      setCompanyCashOnly(cashOnly)
       if (data) {
+        const anyCash = [data.cash_given, data.starting_card_balance, data.cash_loaded, data.ending_card_balance, data.cash_in_pouch]
+          .some((v: any) => v != null && String(v).trim() !== '')
+        setRowCashOnly(anyCash ? data.cash_only === true : null)
         setForm({
           cash_given: data.cash_given != null ? String(data.cash_given) : '',
           starting_card_balance: data.starting_card_balance != null ? String(data.starting_card_balance) : '',
@@ -62,8 +85,13 @@ export function LaundryRunScreen({ job, user, onBack }: Props) {
   const num = (v: string) => { const n = parseFloat(v); return isNaN(n) ? null : n }
   const start = num(form.starting_card_balance), loaded = num(form.cash_loaded), end = num(form.ending_card_balance)
   const given = num(form.cash_given), pouch = num(form.cash_in_pouch)
-  const spent = start !== null && loaded !== null && end !== null ? start + loaded - end : null
-  const mismatch = given !== null && loaded !== null && pouch !== null && Math.abs(given - (loaded + pouch)) > 0.005
+  const cashOnly = rowCashOnly ?? companyCashOnly
+  // Card: start + loaded − end. Cash only: cash in − cash out.
+  const spent = cashOnly
+    ? (given !== null && pouch !== null ? given - pouch : null)
+    : (start !== null && loaded !== null && end !== null ? start + loaded - end : null)
+  const mismatch = !cashOnly && given !== null && loaded !== null && pouch !== null && Math.abs(given - (loaded + pouch)) > 0.005
+  const outOverIn = cashOnly && given !== null && pouch !== null && pouch - given > 0.005
 
   function setField(key: keyof typeof form, raw: string) {
     // money fields: digits + one decimal point only
@@ -79,6 +107,8 @@ export function LaundryRunScreen({ job, user, onBack }: Props) {
       // The runner is set by whoever records the run first; a later save
       // leaves them as they are (see TakeHomeLaundryCard in JobDetailScreen).
       ...(existingUserId ? {} : { user_id: user.id }),
+      // Which form this was filled in on: the completion gate asks for it.
+      cash_only: cashOnly,
       cash_given: given,
       starting_card_balance: start,
       cash_loaded: loaded,
@@ -92,6 +122,8 @@ export function LaundryRunScreen({ job, user, onBack }: Props) {
     }, { onConflict: 'job_id' })
     setSaving(false)
     if (error) { Alert.alert(t('error'), error.message); return }
+    // Saved with cash on it: the run keeps this form from now on.
+    if (given !== null || pouch !== null || start !== null || loaded !== null || end !== null) setRowCashOnly(cashOnly)
     setSaved(true)
     setTimeout(() => setSaved(false), 2200)
   }
@@ -140,13 +172,22 @@ export function LaundryRunScreen({ job, user, onBack }: Props) {
               <Text style={{ fontSize: 14, color: '#713F12', lineHeight: 20 }}>{String(job.internal_notes).trim()}</Text>
             </View>
           )}
-          <Text style={styles.sectionTitle}>💵 {t('laundry_cash_section')}</Text>
+          <Text style={styles.sectionTitle}>💵 {t(cashOnly ? 'laundry_cash_in_out_section' : 'laundry_cash_section')}</Text>
           <View style={styles.card}>
-            {moneyField('laundry_cash_given', 'cash_given')}
-            {moneyField('laundry_start_balance', 'starting_card_balance')}
-            {moneyField('laundry_cash_loaded', 'cash_loaded')}
-            {moneyField('laundry_end_balance', 'ending_card_balance')}
-            {moneyField('laundry_cash_pouch', 'cash_in_pouch')}
+            {cashOnly ? (
+              <>
+                {moneyField('laundry_cash_in', 'cash_given')}
+                {moneyField('laundry_cash_out', 'cash_in_pouch')}
+              </>
+            ) : (
+              <>
+                {moneyField('laundry_cash_given', 'cash_given')}
+                {moneyField('laundry_start_balance', 'starting_card_balance')}
+                {moneyField('laundry_cash_loaded', 'cash_loaded')}
+                {moneyField('laundry_end_balance', 'ending_card_balance')}
+                {moneyField('laundry_cash_pouch', 'cash_in_pouch')}
+              </>
+            )}
 
             <View style={[styles.fieldWrap, { borderTopWidth: 1, borderTopColor: '#F3F4F6', paddingTop: 12 }]}>
               <Text style={styles.fieldLabel}>{t('laundry_spent')}</Text>
@@ -158,6 +199,11 @@ export function LaundryRunScreen({ job, user, onBack }: Props) {
                 <Text style={styles.mismatchText}>
                   ⚠ {t('laundry_mismatch')} ({currencySymbol()}{Math.abs(given! - (loaded! + pouch!)).toFixed(2)})
                 </Text>
+              </View>
+            )}
+            {outOverIn && (
+              <View style={styles.mismatchBanner}>
+                <Text style={styles.mismatchText}>⚠ {t('laundry_cash_out_over')}</Text>
               </View>
             )}
           </View>
