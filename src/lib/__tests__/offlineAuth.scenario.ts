@@ -387,6 +387,39 @@ const scenarios: Record<string, () => Promise<void>> = {
     ok('…and leaving it draws "not marked complete", not "clocked in"',
       r.pushes.length === 1 && r.pushes[0]?.title === 'Not marked complete')
 
+    // Daily: TRANQUIL #172 (CKS 11/29). On the day's shift, the clean paused
+    // ("Can't finish today", jobs.unfinished_at), the crew driving away from it.
+    // The phone pushed "left TRANQUIL" three times and kept naming the clean.
+    const pausedJob = (id: string, userId: string, hour: number, at: any, nickname: string) =>
+      ({ ...job(id, userId, 'in_progress', hour, at, nickname), unfinished_at: localAt(0, hour + 1) })
+    server.tables.jobs = [pausedJob('A10', 'D10', 12, away, 'TRANQUIL')]
+    server.tables.job_time_entries = [punch('S10', 'D10', null, 8, 'shift')]
+    r = await ping(daily('D10'))
+    ok('daily, on the shift with its clean paused: tracked for the shift, on no clean',
+      !r.stopped && r.dot?.job_id === null && r.dot?.status === 'idle')
+    ok('…and no "left TRANQUIL" push or log (was: three as they drove off)', r.pushes.length === 0 && r.logged.length === 0)
+
+    // Daily: A paused, then B started and they are standing at B. The paused A
+    // was scheduled later, so day order alone would have named it.
+    server.tables.jobs = [pausedJob('A11', 'D11', 14, away, 'Cabin A'), job('B11', 'D11', 'in_progress', 12, here, 'Cabin B')]
+    server.tables.job_time_entries = [punch('S11', 'D11', null, 8, 'shift')]
+    r = await ping(daily('D11'))
+    ok('daily, A paused and B under way: the dot names B', r.dot?.job_id === 'B11' && r.dot?.status === 'active')
+    ok('…and nothing is pushed about A', r.pushes.length === 0)
+
+    // Daily: day over (no shift open), only the paused clean left in progress.
+    server.tables.jobs = [pausedJob('A12', 'D12', 12, away, 'Cabin A')]
+    server.tables.job_time_entries = []
+    r = await ping(daily('D12'))
+    ok('daily, shift ended with only a paused clean in progress: tracking stops', r.stopped && !r.dot)
+    ok('…with no push', r.pushes.length === 0)
+
+    // Continue (resume_unfinished_clean clears unfinished_at): back on it.
+    server.tables.jobs = [{ ...pausedJob('A13', 'D13', 12, here, 'Cabin A'), unfinished_at: null }]
+    server.tables.job_time_entries = [punch('S13', 'D13', null, 8, 'shift')]
+    r = await ping(daily('D13'))
+    ok('daily, the paused clean picked back up: the dot names it again', r.dot?.job_id === 'A13' && r.dot?.status === 'active')
+
     // Offline: a pause queued in a dead zone ends the per-job clock right away.
     server.tables.jobs = [job('A9', 'P9', 'in_progress', 10, here, 'Cabin A')]
     server.tables.job_time_entries = [punch('E9', 'P9', 'A9', 10)]

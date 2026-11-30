@@ -1,21 +1,22 @@
 import React, { useEffect, useState } from 'react'
 import { Text, type StyleProp, type TextStyle } from 'react-native'
-import { jobClockMs, fmtJobClock } from '../lib/jobTimer'
+import { jobClockMs, jobClockRuns, fmtJobClock } from '../lib/jobTimer'
 
 // Often enough that the minute shown is never more than 15 s behind.
 const TICK_MS = 15_000
 
 /**
  * "⏱ 1h 12m" on a job in progress (see lib/jobTimer). Renders nothing when no
- * clock runs, so a caller can place it unconditionally.
+ * clock runs (including a paused clean: pass its unfinished_at), so a caller
+ * can place it unconditionally.
  */
 export function JobClock({ job, prefix = '', style }: {
-  job: { status?: string | null; started_at?: string | null } | null | undefined
+  job: { status?: string | null; started_at?: string | null; unfinished_at?: string | null } | null | undefined
   prefix?: string
   style?: StyleProp<TextStyle>
 }) {
   const [now, setNow] = useState(() => Date.now())
-  const running = job?.status === 'in_progress' && !!job?.started_at
+  const running = jobClockRuns(job)
   useEffect(() => {
     if (!running) return
     setNow(Date.now())
