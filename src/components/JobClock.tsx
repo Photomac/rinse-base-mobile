@@ -8,10 +8,11 @@ const TICK_MS = 15_000
 /**
  * "⏱ 1h 12m" on a job in progress (see lib/jobTimer). Renders nothing when no
  * clock runs (including a paused clean: pass its unfinished_at), so a caller
- * can place it unconditionally.
+ * can place it unconditionally. Pass paused_seconds (readPausedSeconds) so a
+ * clean picked back up leaves out the time it sat paused.
  */
 export function JobClock({ job, prefix = '', style }: {
-  job: { status?: string | null; started_at?: string | null; unfinished_at?: string | null } | null | undefined
+  job: { status?: string | null; started_at?: string | null; unfinished_at?: string | null; paused_seconds?: number | null } | null | undefined
   prefix?: string
   style?: StyleProp<TextStyle>
 }) {

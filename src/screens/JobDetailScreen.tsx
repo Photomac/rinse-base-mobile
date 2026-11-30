@@ -32,7 +32,7 @@ import { PickupBagsCard } from '../components/PickupBagsCard'
 import { CrewNoteBanner, CrewNoteModal } from '../components/CrewNoteModal'
 import { CheckFirstCard, CheckFirstModal, type CheckFirstView } from '../components/CheckFirst'
 import { JobClock } from '../components/JobClock'
-import { jobClockMs } from '../lib/jobTimer'
+import { jobClockMs, readPausedSeconds } from '../lib/jobTimer'
 import { useLang } from '../contexts/LangContext'
 import { useMachineTranslation } from '../lib/machineTranslate'
 import { ti, localeFor } from '../lib/i18n'
@@ -837,6 +837,18 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
       .catch(() => {})
     return () => { live = false }
   }, [job.id, job.status])
+
+  // How long this clean sat paused before it was picked back up (lib/jobTimer
+  // readPausedSeconds): the day-shift clock leaves it out, so after Continue
+  // the next day it reads its real time, not 25 hours (CKS TRANQUIL 11/30).
+  // Read again when it is paused or continued.
+  const [pausedSecs, setPausedSecs] = useState(0)
+  useEffect(() => {
+    if (!dailyMode || job.status !== 'in_progress') { setPausedSecs(0); return }
+    let live = true
+    readPausedSeconds(supabase, [job.id]).then(m => { if (live) setPausedSecs(m.get(job.id) ?? 0) })
+    return () => { live = false }
+  }, [dailyMode, job.id, job.status, unfinishedAt])
 
   // Paused: who paused it, why, and their note, for the Left to do box. The
   // marks table is the office's; this function hands the crew on the clean
@@ -2985,7 +2997,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
               <Text style={{ fontSize: 18, fontWeight: '900', color: TEAL }}>{fmtDuration(elapsedMinutes)}</Text>
             )}
             {/* Day shift: time on this job so far, from its Start (lib/jobTimer). */}
-            {dailyMode && <JobClock job={{ status: job.status, started_at: jobStartAt, unfinished_at: unfinishedAt }} style={{ fontSize: 18, fontWeight: '900', color: TEAL, fontVariant: ['tabular-nums'] }} />}
+            {dailyMode && <JobClock job={{ status: job.status, started_at: jobStartAt, unfinished_at: unfinishedAt, paused_seconds: pausedSecs }} style={{ fontSize: 18, fontWeight: '900', color: TEAL, fontVariant: ['tabular-nums'] }} />}
           </View>
 
           {/* The office lets a refused crew member clock in here. Nothing shows
