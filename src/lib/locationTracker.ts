@@ -146,8 +146,19 @@ function haversineDistance(lat1: number, lng1: number, lat2: number, lng2: numbe
 }
 
 // What checkWork reads for each clean: enough to name it on the dispatch map,
-// fence its property, and put it in day order.
-const JOB_FIELDS = 'id, status, scheduled_start, route_order, job_number, client_addresses!jobs_address_id_fkey(lat, lng, geocode_precision, nickname, street)'
+// fence its property, put it in day order, and tell a paused one
+// (unfinished_at, "Can't finish today") from one they're on.
+const JOB_FIELDS = 'id, status, scheduled_start, route_order, job_number, unfinished_at, client_addresses!jobs_address_id_fkey(lat, lng, geocode_precision, nickname, street)'
+
+// A day-shift clean they're on: in progress and not paused. A paused clean
+// ("Can't finish today", jobs.unfinished_at) is one they meant to leave: on
+// 11/29 TRANQUIL #172 (CKS) was paused at 1:37 PM and the phone still pushed
+// "you left TRANQUIL" three times as the crew drove off, and kept counting it
+// as work. It is no one's active clean, fences nothing, and doesn't keep a
+// phone reporting its location after the day.
+export function workingOnClean(j: any): boolean {
+  return j?.status === 'in_progress' && !j?.unfinished_at
+}
 
 /** The person's open punches, each with its clean: checkWork's first read.
  *  Also what Profile's Sign out confirm asks "are they clocked in?" from
@@ -237,12 +248,12 @@ export async function checkWork(userId: string, daily = false): Promise<{ workin
     }
   }
   if (!todays) return { working: null, activeJob: null, fenceJobs: [], basis: null }
-  const working = todays.some((j: any) => j.status === 'en_route' || (daily && j.status === 'in_progress'))
+  const working = todays.some((j: any) => j.status === 'en_route' || (daily && workingOnClean(j)))
   if (!working && !entriesRes.data) return { working: null, activeJob: null, fenceJobs: [], basis: null }
   // Per-job with no open punch means en route: nothing to name or fence yet.
   const activeJob = working && daily ? pickActiveJob(todays) : null
   const basis: TrailBasis | null = !working ? null
-    : daily && todays.some((j: any) => j.status === 'in_progress') ? 'clocked_in' : 'en_route'
+    : daily && todays.some(workingOnClean) ? 'clocked_in' : 'en_route'
   return { working, activeJob, fenceJobs: activeJob ? [activeJob] : [], basis }
 }
 
@@ -281,7 +292,7 @@ function ms(iso: any): number {
 // they work the day in order, so the later clean is where they are. The old
 // lookup returned none with two, which switched the fence off until one closed.
 function pickActiveJob(todays: any[]) {
-  const inProgress = todays.filter((j: any) => j.status === 'in_progress').sort(byCrewDayOrder)
+  const inProgress = todays.filter(workingOnClean).sort(byCrewDayOrder)
   return inProgress[inProgress.length - 1] ?? null
 }
 

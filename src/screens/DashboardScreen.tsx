@@ -748,7 +748,7 @@ export function DashboardScreen({ user, onJobPress, onNavigate, onSOS }: { user:
                   {!!pausedLine(activeJob) && <Text style={[styles.activeTime, { fontWeight: '700' }]}>⏸ {pausedLine(activeJob)}</Text>}
                 </View>
                 {/* Day shift: time on this job so far, from its Start (lib/jobTimer). */}
-                {dailyMode && <JobClock job={activeJob} prefix="⏱ " style={styles.activeClock} />}
+                {dailyMode && <JobClock job={{ ...activeJob, unfinished_at: pausedJobs.get(activeJob.id) ?? null }} prefix="⏱ " style={styles.activeClock} />}
                 <Text style={styles.activeArrow}>→</Text>
               </TouchableOpacity>
             )}
@@ -866,7 +866,7 @@ export function DashboardScreen({ user, onJobPress, onNavigate, onSOS }: { user:
                       <Text style={styles.jobTime}>{[fmtTimeAt(job.scheduled_start, job.client_addresses, localeFor(lang)), ...kindParts(job, kindLabels)].join(' · ')}</Text>
                       <CrewLine crew={job.crew} viewerId={user.id} showUnassigned={canSeeClientNames} />
                     </View>
-                    {dailyMode && isActive && <JobClock job={job} prefix="⏱ " style={styles.jobClock} />}
+                    {dailyMode && isActive && <JobClock job={{ ...job, unfinished_at: pausedJobs.get(job.id) ?? null }} prefix="⏱ " style={styles.jobClock} />}
                     {stop && (
                       <View style={styles.routeStopBadge}>
                         <Text style={styles.routeStopText}>🧭 {ti(t('route_stop_of'), { k: String(stop.k), m: String(stop.m) })}</Text>

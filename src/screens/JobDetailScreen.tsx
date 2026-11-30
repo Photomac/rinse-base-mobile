@@ -2985,7 +2985,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
               <Text style={{ fontSize: 18, fontWeight: '900', color: TEAL }}>{fmtDuration(elapsedMinutes)}</Text>
             )}
             {/* Day shift: time on this job so far, from its Start (lib/jobTimer). */}
-            {dailyMode && <JobClock job={{ status: job.status, started_at: jobStartAt }} style={{ fontSize: 18, fontWeight: '900', color: TEAL, fontVariant: ['tabular-nums'] }} />}
+            {dailyMode && <JobClock job={{ status: job.status, started_at: jobStartAt, unfinished_at: unfinishedAt }} style={{ fontSize: 18, fontWeight: '900', color: TEAL, fontVariant: ['tabular-nums'] }} />}
           </View>
 
           {/* The office lets a refused crew member clock in here. Nothing shows
