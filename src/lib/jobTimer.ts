@@ -7,20 +7,30 @@
 // clocked minutes, pauses left out). This is only for daily mode, whose cleans
 // have no per-person punches, so a crew asked for something to pace by (CKS,
 // 2026-10-18).
+//
+// A paused clean ("Can't finish today", jobs.unfinished_at) has no clock: on
+// 11/29 TRANQUIL #172 (CKS) was paused at 1:42 PM and its time kept counting.
+// The screens show "⏸ Paused" in its place.
 
 /** The longest believable stretch, as the server uses it for a start
  *  (trg_stamp_job_started_at) and a forgotten shift: past it, a job left in
  *  progress from an earlier day shows no clock rather than "27h 4m". */
 export const JOB_CLOCK_MAX_MS = 16 * 3600 * 1000
 
-type ClockJob = { status?: string | null; started_at?: string | null } | null | undefined
+type ClockJob = { status?: string | null; started_at?: string | null; unfinished_at?: string | null } | null | undefined
+
+/** Whether a clock runs on this job at all: in progress, started, not paused. */
+export function jobClockRuns(job: ClockJob): boolean {
+  return !!job && job.status === 'in_progress' && !!job.started_at && !job.unfinished_at
+}
 
 /** Milliseconds since the job started, or null when no clock runs: not in
- *  progress, no start, a start that can't be read, or one past the cap. A start
- *  ahead of this phone's clock reads 0. */
+ *  progress, no start, paused, a start that can't be read, or one past the
+ *  cap. A start ahead of this phone's clock reads 0. */
 export function jobClockMs(job: ClockJob, now: number): number | null {
-  if (!job || job.status !== 'in_progress' || !job.started_at) return null
-  const start = Date.parse(job.started_at)
+  if (!job || !jobClockRuns(job)) return null
+  const startedAt = job.started_at as string
+  const start = Date.parse(startedAt)
   if (!Number.isFinite(start)) return null
   const ms = now - start
   if (ms > JOB_CLOCK_MAX_MS) return null

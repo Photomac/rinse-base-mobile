@@ -26,7 +26,7 @@ function check(name, got, want) {
   ok ? pass++ : fail++
   console.log(`${ok ? '✓' : '✗'}  ${name}${ok ? '' : ` — got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`}`)
 }
-const { jobClockMs, fmtJobClock, JOB_CLOCK_MAX_MS } = await import(join(repo, 'src/lib/jobTimer.ts'))
+const { jobClockMs, jobClockRuns, fmtJobClock, JOB_CLOCK_MAX_MS } = await import(join(repo, 'src/lib/jobTimer.ts'))
 
 const at = hm => Date.parse(`2026-10-19T${hm}:00-07:00`)   // America/Phoenix
 const iso = hm => new Date(at(hm)).toISOString()
@@ -50,6 +50,11 @@ check('left open since yesterday (past 16 h): no clock',
   jobClockMs({ status: 'in_progress', started_at: new Date(at('09:24') - 86400000).toISOString() }, at('10:36')), null)
 check('a start 2 min ahead of this phone reads 0m', clock({ status: 'in_progress', started_at: iso('10:38') }, '10:36'), '0m')
 check('the cap is the server\'s 16 h', JOB_CLOCK_MAX_MS, 16 * 3600 * 1000)
+// TRANQUIL #172 (CKS 11/29): paused at 1:42 PM ("Can't finish today"), and the
+// clock was still counting at 3:30 PM.
+const paused = { ...clean, unfinished_at: iso('10:30') }
+check('a paused clean has no clock (the screen says ⏸ Paused)', [clock(paused, '10:36'), clock(paused, '15:30'), jobClockRuns(paused)], [null, null, false])
+check('picked back up (Continue clears unfinished_at): the clock runs again', [clock({ ...paused, unfinished_at: null }, '10:36'), jobClockRuns(clean)], ['1h 12m', true])
 
 // ── The screens ─────────────────────────────────────────────────────────────
 const read = p => readFileSync(join(repo, p), 'utf8')
@@ -63,12 +68,12 @@ const between = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b, s.indexOf(a)))
 check('Home\'s day read fetches started_at',
   /\.select\(jobSelectFor\(office, HOME_DAY_SELECT\)\)/.test(between(reads, 'export function dashTodayRead(', 'export function homeDayRows(')) &&
   /started_at/.test(between(reads, 'export const HOME_DAY_SELECT', '\n')), true)
-check('Home: the Active job bar shows the clock, day shift only',
-  /\{dailyMode && <JobClock job=\{activeJob\}/.test(dash), true)
-check('Home: in-progress cards in Today\'s list show it, day shift only',
-  /\{dailyMode && isActive && <JobClock job=\{job\}/.test(dash), true)
-check('job screen: the header clock is day shift only and runs from jobStartAt',
-  /\{dailyMode && <JobClock job=\{\{ status: job\.status, started_at: jobStartAt \}\}/.test(detail), true)
+check('Home: the Active job bar shows the clock, day shift only, stopped when paused',
+  /\{dailyMode && <JobClock job=\{\{ \.\.\.activeJob, unfinished_at: pausedJobs\.get\(activeJob\.id\) \?\? null \}\}/.test(dash), true)
+check('Home: in-progress cards in Today\'s list show it, day shift only, stopped when paused',
+  /\{dailyMode && isActive && <JobClock job=\{\{ \.\.\.job, unfinished_at: pausedJobs\.get\(job\.id\) \?\? null \}\}/.test(dash), true)
+check('job screen: the header clock is day shift only, runs from jobStartAt, stopped when paused',
+  /\{dailyMode && <JobClock job=\{\{ status: job\.status, started_at: jobStartAt, unfinished_at: unfinishedAt \}\}/.test(detail), true)
 check('job screen: per-job mode keeps its own timer',
   /\{!dailyMode && elapsedMinutes > 0 && \(/.test(detail), true)
 const start = between(detail, 'async function startJobDaily()', 'async function handleOnMyWay()')
@@ -80,6 +85,17 @@ check('job screen: a queued Start still on this phone is laid over the saved rea
   /overlayPending\('jobs', \[\{ id: job\.id, started_at:/.test(detail), true)
 check('JobClock ticks and renders only what jobClockMs allows',
   /setInterval\(/.test(comp) && /jobClockMs\(job, now\)/.test(comp) && /if \(ms == null\) return null/.test(comp), true)
+check('JobClock only ticks while a clock runs (not while paused)', /const running = jobClockRuns\(job\)/.test(comp), true)
+
+// ── The location tracker: a paused clean is not one they're on ───────────────
+const tracker = read('src/lib/locationTracker.ts')
+check('the tracker\'s clean read brings unfinished_at', /const JOB_FIELDS = '[^']*\bunfinished_at\b/.test(tracker), true)
+check('workingOnClean: in progress and not paused', /export function workingOnClean\(j: any\): boolean \{\s*return j\?\.status === 'in_progress' && !j\?\.unfinished_at\s*\}/.test(tracker), true)
+check('day shift: the active (fenced, on-the-map) clean skips a paused one', /const inProgress = todays\.filter\(workingOnClean\)\.sort\(byCrewDayOrder\)/.test(tracker), true)
+check('day shift: a paused clean alone does not keep the phone reporting',
+  /const working = todays\.some\(\(j: any\) => j\.status === 'en_route' \|\| \(daily && workingOnClean\(j\)\)\)/.test(tracker)
+  && /daily && todays\.some\(workingOnClean\) \? 'clocked_in' : 'en_route'/.test(tracker), true)
+check('no other in-progress test left in checkWork', (between(tracker, 'export async function checkWork(', '\nfunction inDay(').match(/status === 'in_progress'/g) || []).length, 0)
 
 console.log(`\n${pass} passed, ${fail} failed`)
 if (fail) process.exit(1)
