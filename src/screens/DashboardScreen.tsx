@@ -36,6 +36,7 @@ import { DriverStopsCard } from '../components/DriverStopsCard'
 import { SentBackCard } from '../components/SentBackCard'
 import { InspectionsToReviewCard } from '../components/InspectionsToReviewCard'
 import { JobClock } from '../components/JobClock'
+import { readPausedSeconds } from '../lib/jobTimer'
 import { TimeFixSheet, type TimeFixTarget } from '../components/TimeFixSheet'
 import { timeFixesOn } from '../lib/timeFix'
 // Job times and the day bucket render in the TENANT's zone, not the phone's,
@@ -320,6 +321,17 @@ export function DashboardScreen({ user, onJobPress, onNavigate, onSOS }: { user:
       .catch(() => {})
     return () => { live = false }
   }, [startedIds])
+  // How long each started clean sat paused before it was picked back up
+  // (lib/jobTimer readPausedSeconds): the day-shift clock leaves it out, so a
+  // clean continued the next day reads its real time, not 25 hours (CKS
+  // TRANQUIL 11/30). Read again when a clean is paused or continued.
+  const [pausedSecs, setPausedSecs] = useState<Map<string, number>>(new Map())
+  useEffect(() => {
+    if (!dailyMode || !startedIds) { setPausedSecs(new Map()); return }
+    let live = true
+    readPausedSeconds(supabase, startedIds.split(',')).then(m => { if (live) setPausedSecs(m) })
+    return () => { live = false }
+  }, [dailyMode, startedIds, pausedJobs])
   const pausedLine = (job: any) => pausedText(job, pausedJobs.get(job.id), clockOf(job.client_addresses),
     { paused: t('paused'), finishing: t('paused_finishing') }, localeFor(lang))
   const monthStats = useMemo(() => {
@@ -748,7 +760,7 @@ export function DashboardScreen({ user, onJobPress, onNavigate, onSOS }: { user:
                   {!!pausedLine(activeJob) && <Text style={[styles.activeTime, { fontWeight: '700' }]}>⏸ {pausedLine(activeJob)}</Text>}
                 </View>
                 {/* Day shift: time on this job so far, from its Start (lib/jobTimer). */}
-                {dailyMode && <JobClock job={{ ...activeJob, unfinished_at: pausedJobs.get(activeJob.id) ?? null }} prefix="⏱ " style={styles.activeClock} />}
+                {dailyMode && <JobClock job={{ ...activeJob, unfinished_at: pausedJobs.get(activeJob.id) ?? null, paused_seconds: pausedSecs.get(activeJob.id) ?? 0 }} prefix="⏱ " style={styles.activeClock} />}
                 <Text style={styles.activeArrow}>→</Text>
               </TouchableOpacity>
             )}
@@ -866,7 +878,7 @@ export function DashboardScreen({ user, onJobPress, onNavigate, onSOS }: { user:
                       <Text style={styles.jobTime}>{[fmtTimeAt(job.scheduled_start, job.client_addresses, localeFor(lang)), ...kindParts(job, kindLabels)].join(' · ')}</Text>
                       <CrewLine crew={job.crew} viewerId={user.id} showUnassigned={canSeeClientNames} />
                     </View>
-                    {dailyMode && isActive && <JobClock job={{ ...job, unfinished_at: pausedJobs.get(job.id) ?? null }} prefix="⏱ " style={styles.jobClock} />}
+                    {dailyMode && isActive && <JobClock job={{ ...job, unfinished_at: pausedJobs.get(job.id) ?? null, paused_seconds: pausedSecs.get(job.id) ?? 0 }} prefix="⏱ " style={styles.jobClock} />}
                     {stop && (
                       <View style={styles.routeStopBadge}>
                         <Text style={styles.routeStopText}>🧭 {ti(t('route_stop_of'), { k: String(stop.k), m: String(stop.m) })}</Text>
