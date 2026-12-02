@@ -13,7 +13,7 @@ import { overlayPending } from './outbox'
 import { loadCachedProfile } from './profileCache'
 import { myUsersRowFilter, pickMyUsersRow } from './myUsersRow'
 import { byCrewDayOrder } from './jobOrder'
-import { ensureForegroundLocation, ensureBackgroundLocation, getBackgroundLocationStatus } from './permissions'
+import { alwaysDisclosureShownAt, ensureForegroundLocation, ensureBackgroundLocation, getBackgroundLocationStatus } from './permissions'
 import { tStatic, ti } from './i18n'
 import { noteTrail, startsForgottenDays } from './siteVisits'
 import { siteNudgeDue } from './siteVisitRules'
@@ -25,6 +25,7 @@ const LOCATION_TASK = 'crew-location-task'
 const PING_INTERVAL = 5 * 60 * 1000 // 5 minutes
 const GEOFENCE_RADIUS = 300 // meters — trigger alert if crew is farther than this
 const GEOFENCE_DISMISS_DURATION = 15 * 60 * 1000 // 15 minutes after "Still working"
+const ALWAYS_NUDGE_GAP_MS = 60 * 1000 // no map/site nudge this soon after the "Always" explanation
 
 // Is this address accurate enough to fence on?
 //
@@ -327,7 +328,9 @@ export async function startLocationTracking(user: any, opts?: { requestBackgroun
   // Without "Always", the dispatch dot dies the moment the screen sleeps —
   // crew mid-clean silently fall off the map after 20 minutes. Explain that
   // ONCE at a clock-in moment (never on app launch, never repeatedly).
-  if (opts?.requestBackground && bgStatus !== 'granted') {
+  // Not right after the app's own "Always" explanation (lib/permissions): they
+  // just answered it, and a second window in a row is a nag. They hear it next time.
+  if (opts?.requestBackground && bgStatus !== 'granted' && Date.now() - alwaysDisclosureShownAt() > ALWAYS_NUDGE_GAP_MS) {
     try {
       const NUDGE_KEY = 'bg_location_map_nudge_shown'
       // A company that starts a forgotten day from when the phone recorded
