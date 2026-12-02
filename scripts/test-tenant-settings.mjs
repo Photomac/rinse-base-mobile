@@ -146,7 +146,9 @@ const ownTenantReads = [...code.matchAll(/from\('tenants'\)\s*\.select\('([^']+)
 // clean_start_needs_day (lib/timeFix) is read only when Start is tapped on a
 // day-shift clean, and crew_time_fixes (lib/timeFix timeFixesOn) only at End
 // my day and with My week's asks, so both stay off every clean's shared request.
-check('no read in jobReads sends a listed column on its own any more (the driver pickup time and the two Fix my times / Start-my-day switches stay their own)', ownTenantReads, ['clean_start_needs_day', 'crew_time_fixes', 'default_checkout_time'])
+// clock_in_needs_location (lib/needsLocation) is read only when Clock in,
+// Resume or Start my day is tapped, the same.
+check('no read in jobReads sends a listed column on its own any more (the driver pickup time and the Fix my times / Start-my-day / location-required switches stay their own)', ownTenantReads, ['clean_start_needs_day', 'crew_time_fixes', 'clock_in_needs_location', 'default_checkout_time'])
 
 console.log(`\n${pass} passed, ${fail} failed`)
 if (fail) process.exit(1)
