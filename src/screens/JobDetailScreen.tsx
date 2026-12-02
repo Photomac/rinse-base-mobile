@@ -50,6 +50,7 @@ import { getPendingArrival, clearPendingArrival, quickGpsStamp } from '../lib/ar
 import { punchStamp } from '../lib/punchStamp'
 import { clockInFields, fmtClockInDistance, notCheckedRole, type ClockInDecision } from '../lib/clockInGate'
 import { checkClockIn, clockInRule, clockInSite, recordRefusal } from '../lib/clockInLocation'
+import { passNeedsLocation } from '../lib/needsLocation'
 import { flushQueue, pendingStatus, PendingStatus, onPhotoQueueChange, photoQueueActive, photosOnPhone, photosOnTheWay, queuedShots } from '../lib/photoQueue'
 import { shotsShown, withoutShot, withShotStates, type RoomShot, type ShotState } from '../lib/roomShots'
 import { completeWhileUploading, type WhileUploading } from '../lib/photoBlockers'
@@ -1242,12 +1243,28 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
   // before anything is written. Everyone else clocks themselves in directly.
   async function handleClockIn() {
     if (recordsForOthers) { setRecordForOpen(true); return }
+    if (!(await passLocationOn(handleClockIn))) return
     if (!(await passClockInLocation(handleClockIn))) return
     // The office asked for this note to be read at clock-in: the punch waits
     // for "Got it" (once per wording; an edited note asks again). Then the
     // property's Check first window, when it has a list; then the punch.
     if (crewNoteNeedsAck) { setNotePrompt({ then: () => askCheckFirst(() => clockInAs(null)) }); return }
     askCheckFirst(() => clockInAs(null))
+  }
+
+  // "Location required to clock in", when the company has it on
+  // (lib/needsLocation): false = stopped, the full-screen block is up, nothing
+  // written. First of all, so nobody walks to the door or reads the note and is
+  // then turned away for a setting. Desk staff recording someone else's hours
+  // never get here (clockInAs from the Record for window), and owners and
+  // managers aren't checked. Location on but no GPS fix goes through.
+  async function passLocationOn(retry: () => void | Promise<void>): Promise<boolean> {
+    setSaving(true)
+    try {
+      return await passNeedsLocation(user, retry)
+    } finally {
+      setSaving(false)
+    }
   }
 
   // Clock-in only at the property, when the company has it on (lib/clockInGate):
@@ -1880,6 +1897,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
   }
 
   async function handleResume() {
+    if (!(await passLocationOn(handleResume))) return
     if (!(await passClockInLocation(handleResume))) return
     const gate = clockInGate.current
     clockInGate.current = null

@@ -21,6 +21,7 @@ import { refreshArrivalGeofences, quickGpsStamp } from '../lib/arrivalGeofence'
 import { decisionStamp, punchStamp } from '../lib/punchStamp'
 import { clockInFields, daySites, fmtClockInDistance, notCheckedRole } from '../lib/clockInGate'
 import { checkClockIn, checkDayEnd, clockInRule, recordRefusal } from '../lib/clockInLocation'
+import { passNeedsLocation } from '../lib/needsLocation'
 import { dayEndChecked, dayEndFields, dayStartSites, type DayEndDecision } from '../lib/dayClock'
 import { arrivalForStart } from '../lib/siteVisits'
 import { cachedQuery, cachedRead, readSoon, writeCacheEntry, cacheEpoch } from '../lib/dataCache'
@@ -110,6 +111,8 @@ export function DashboardScreen({ user, onJobPress, onNavigate, onSOS }: { user:
   // Set synchronously on the first tap, so a second one that lands before the
   // button re-renders busy can't start a second shift.
   const startingDay = useRef(false)
+  // The latest Start my day, for the location block to carry on with (lib/needsLocation).
+  const startDayAgain = useRef<() => void>(() => {})
 
   // Crew see the property, not the homeowner — client names are for admins.
   const canSeeClientNames = ['owner', 'admin', 'manager', 'dispatcher'].includes(user.role)
@@ -411,6 +414,11 @@ export function DashboardScreen({ user, onJobPress, onNavigate, onSOS }: { user:
     setShiftBusy(true)
     const epoch = cacheEpoch()
     try {
+      // "Location required to clock in", when the company has it on
+      // (lib/needsLocation): stopped = the full-screen block is up and nothing
+      // is written; once location is on it carries on as a fresh tap. Owners
+      // and managers aren't checked; location on with no GPS fix goes through.
+      if (!(await passNeedsLocation(user, () => startDayAgain.current()))) return
       // The start is the tap, unless their phone recorded them reaching the
       // home they're at 5+ minutes before it (day-shift arrive/leave on): then
       // they pick the arrival or the tap, and a picked arrival is marked
@@ -487,6 +495,7 @@ export function DashboardScreen({ user, onJobPress, onNavigate, onSOS }: { user:
       startingDay.current = false
     }
   }
+  startDayAgain.current = () => { void handleStartDay() }
 
   async function handleEndDay() {
     if (!activeShift) return

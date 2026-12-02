@@ -178,6 +178,8 @@ const scenarios: Record<string, () => Promise<void>> = {
       checkFirstStartRead: () => R.checkFirstStartRead(J),
       checkFirstTenantRead: () => R.checkFirstTenantRead(T),
       clockInRuleRead: () => R.clockInRuleRead(T),
+      // "Location required to clock in" switch (lib/needsLocation): one key per company, kept.
+      clockInNeedsLocationRead: () => R.clockInNeedsLocationRead(T),
       clockInSiteRead: () => R.clockInSiteRead(J),
       inventoryItemsRead: () => R.inventoryItemsRead(A),
       inventoryLogRead: () => R.inventoryLogRead(J),
