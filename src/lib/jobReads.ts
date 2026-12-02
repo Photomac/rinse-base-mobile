@@ -469,6 +469,17 @@ export const crewTimeFixesRead = (tenantId: string): CacheRead => ({
   q: () => supabase.from('tenants').select('crew_time_fixes').eq('id', tenantId).maybeSingle(),
 })
 
+/** The company's "Location required to clock in" switch
+ *  (tenants.clock_in_needs_location, rinsebase-app
+ *  20261202203448_clock_in_needs_location, True Shine 2026-12-02;
+ *  lib/needsLocation). Its own request, read only when Clock in, Resume or
+ *  Start my day is tapped, so a clean's screen asks for nothing more. Before
+ *  that migration the read errors, which means off. */
+export const clockInNeedsLocationRead = (tenantId: string): CacheRead => ({
+  key: `cinl:${tenantId}`,
+  q: () => supabase.from('tenants').select('clock_in_needs_location').eq('id', tenantId).maybeSingle(),
+})
+
 /** The company's clock-in location switch and office pin (lib/clockInLocation).
  *  On its own: before its migration this read errors, which means off. */
 export const clockInRuleRead = (tenantId: string): CacheRead => ({

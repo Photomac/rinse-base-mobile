@@ -14,16 +14,19 @@ import * as Notifications from 'expo-notifications'
 import * as ImagePicker from 'expo-image-picker'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { tStatic } from './i18n'
+import { alwaysDisclosureDue, preciseFrom } from './locationSettingRules'
+import type { LocationAccess } from './clockInNeedsLocation'
 
 const FG_LOCATION_ASKED = 'perm:location:fg:asked'
 const BG_LOCATION_ASKED = 'perm:location:bg:asked'
 const NOTIFICATIONS_ASKED = 'perm:notifications:asked'
 const CAMERA_ASKED = 'perm:camera:asked'
 const MEDIA_ASKED = 'perm:media:asked'
+const BG_DISCLOSURE_DECLINED_AT = 'perm:location:bg:declined_at'
 
 type Status = 'granted' | 'denied' | 'undetermined'
 
-async function openAppSettings() {
+export async function openAppSettings() {
   if (Platform.OS === 'ios') await Linking.openURL('app-settings:')
   else await Linking.openSettings()
 }
@@ -70,6 +73,10 @@ export async function ensureBackgroundLocation(opts?: { silent?: boolean }): Pro
   if (current.status === 'granted') return 'granted'
 
   if (current.canAskAgain) {
+    // Our own words first (Google Play's prominent disclosure: what is
+    // collected, why, and that it runs with the app closed), then the phone's
+    // prompt only on "Continue".
+    if (!(await alwaysDisclosureAccepted())) return current.status as Status
     const requested = await Location.requestBackgroundPermissionsAsync()
     await AsyncStorage.setItem(BG_LOCATION_ASKED, '1')
     return requested.status as Status
@@ -84,6 +91,89 @@ export async function ensureBackgroundLocation(opts?: { silent?: boolean }): Pro
     )
   }
   return 'denied'
+}
+
+// ── "Always": explained before the phone asks ─────────────────────
+// Location "Always" is a strong nudge, never a requirement: neither store lets
+// an app make it a condition of use. Before the phone's own prompt, the app
+// says in its own words what it collects, why, and that it runs with the app
+// closed (Google Play's prominent disclosure, shown right before the runtime
+// request and answered with a tap). "Not now" skips the phone's prompt and
+// isn't asked again for a day (lib/locationSettingRules alwaysDisclosureDue).
+let disclosureShownAt = 0
+/** When the "Always" explanation last showed: locationTracker's own nudges
+ *  stay quiet right after it, so nobody gets two windows in a row. */
+export const alwaysDisclosureShownAt = () => disclosureShownAt
+
+async function alwaysDisclosureAccepted(): Promise<boolean> {
+  try {
+    const [askedBefore, declined] = await Promise.all([
+      AsyncStorage.getItem(BG_LOCATION_ASKED),
+      AsyncStorage.getItem(BG_DISCLOSURE_DECLINED_AT),
+    ])
+    if (!alwaysDisclosureDue({ os: Platform.OS, askedBefore: !!askedBefore, declinedAt: Number(declined) || null, now: Date.now() })) return false
+    disclosureShownAt = Date.now()
+    const ok = await new Promise<boolean>(resolve => {
+      Alert.alert(
+        tStatic('always_disclosure_title'),
+        Platform.OS === 'ios' ? tStatic('always_disclosure_body_ios') : tStatic('always_disclosure_body_android'),
+        [
+          { text: tStatic('always_disclosure_not_now'), style: 'cancel', onPress: () => resolve(false) },
+          { text: tStatic('always_disclosure_continue'), onPress: () => resolve(true) },
+        ],
+        // Android: a tap outside doesn't count as an answer.
+        { cancelable: false },
+      )
+    })
+    if (!ok) await AsyncStorage.setItem(BG_DISCLOSURE_DECLINED_AT, String(Date.now()))
+    return ok
+  } catch {
+    return false
+  }
+}
+
+// ── Location required to clock in (lib/needsLocation) ─────────────
+/**
+ * What the phone says about location for this app, for
+ * lib/clockInNeedsLocation. Never prompts. Null when it can't tell.
+ * Precise: Android says fine or approximate; iOS doesn't through
+ * expo-location 19 (only the scope), so an iPhone's is null and never a block.
+ */
+export async function readLocationAccess(): Promise<LocationAccess | null> {
+  try {
+    const [servicesOn, fg] = await Promise.all([
+      Location.hasServicesEnabledAsync().then(v => v, () => null),
+      Location.getForegroundPermissionsAsync(),
+    ])
+    const status = fg?.status
+    if (status !== 'granted' && status !== 'denied' && status !== 'undetermined') return null
+    return {
+      status,
+      // iOS never shows its prompt again once answered. Android may ask once
+      // more after a first "Don't allow", and can turn approximate into precise.
+      canAskAgain: status === 'granted' ? Platform.OS === 'android' && fg.canAskAgain !== false : fg.canAskAgain !== false,
+      precise: preciseFrom(Platform.OS, fg as any),
+      servicesOn: typeof servicesOn === 'boolean' ? servicesOn : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+/** The phone's own prompt for location while using the app (the block's Allow button). Never throws. */
+export async function askForegroundLocation(): Promise<void> {
+  try {
+    await Location.requestForegroundPermissionsAsync()
+    await AsyncStorage.setItem(FG_LOCATION_ASKED, '1')
+  } catch { /* the block re-checks either way */ }
+}
+
+/** The phone's own location switch: Android's system window, iOS's Settings. Never throws. */
+export async function turnOnLocationServices(): Promise<void> {
+  try {
+    if (Platform.OS === 'android') await Location.enableNetworkProviderAsync()
+    else await openAppSettings()
+  } catch { /* turned down: the block stays, with Open Settings */ }
 }
 
 // ── Notifications (push) ──────────────────────────────────────────

@@ -49,6 +49,7 @@ import { flushIncidentNotifies } from './src/lib/incidentNotify'
 import { flushSOSQueue, resumableSOS } from './src/lib/sosQueue'
 import * as Notifications from 'expo-notifications'
 import { LangProvider, useLang } from './src/contexts/LangContext'
+import LocationRequiredScreen from './src/components/LocationRequiredScreen'
 import { ti, tStatic, localeStatic } from './src/lib/i18n'
 import { initErrorReporting, setErrorContext } from './src/lib/errorReporter'
 import { ErrorBoundary } from './src/components/ErrorBoundary'
@@ -817,6 +818,8 @@ function App() {
       <LangProvider>
         <SafeAreaProvider>
           <AppInner />
+          {/* "Location required to clock in": over every screen, only after a stopped punch (lib/needsLocation). */}
+          <LocationRequiredScreen />
         </SafeAreaProvider>
       </LangProvider>
     </ErrorBoundary>
