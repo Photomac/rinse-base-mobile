@@ -93,6 +93,7 @@ function jobRow(id: string, start: string, status: string, crew: string[], addr:
     is_turnover: true, route_order: null, window_minutes: null, job_type: 'clean', internal_notes: '', source_report_id: null,
     // Calendar-made, like a synced turnover (lib/calendarMade's 📅).
     reservation_id: `res-${id}`,
+    rule_key: null,
     seam_access_code: null, laundry_done_onsite: false, pet_fee_applied: false, checkout_time: null, checkin_time: null, urgency: null,
     crew_note: null, crew_note_at_clock_in: false, started_at: null,
     clients: { full_name: 'Red Rock Rentals', phone: '555-0100', client_type: 'property_manager' },

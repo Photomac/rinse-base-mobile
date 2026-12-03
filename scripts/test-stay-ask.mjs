@@ -212,7 +212,7 @@ check('the order of the work: time card, rating, Report an issue, walkthrough, c
 check('the rating and the issue card each appear once',
   [body.split('<StayRatingCard ').length - 1, body.split('<IncidentReportCard ').length - 1], [1, 1])
 check('Report an issue keeps its scroll target',
-  /<View onLayout=\{e => \{ incidentY\.current = e\.nativeEvent\.layout\.y \}\}>\s*\{\/\*[\s\S]*?\*\/\}\s*\{isStarted && \(!isTask \|\| isInspection\) && !readOnly && <IncidentReportCard /.test(body), true)
+  /<View onLayout=\{e => \{ incidentY\.current = e\.nativeEvent\.layout\.y \}\}>\s*\{\/\*[\s\S]*?\*\/\}\s*\{isStarted && \(!isTask \|\| isInspection \|\| isDepartureCheck\) && !readOnly && <IncidentReportCard /.test(body), true)
 check('the room buttons still scroll to it', has(detail, 'scrollRef.current?.scrollTo({ y: Math.max(0, incidentY.current - 12), animated: true })'), true)
 
 check('the card shows on the gate it always had', has(detail, 'const stayShows = isStarted && !isTask && !isResidential'), true)
