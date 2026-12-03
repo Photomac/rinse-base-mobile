@@ -249,14 +249,15 @@ export const crewNoteAckRead = (jobId: string, userId: string): CacheRead => ({
     .select('note').eq('job_id', jobId).eq('user_id', userId),
 })
 
-/** Smart-lock code, laundry/pet flags, turnover times, client type, guest count.
+/** Smart-lock code, laundry/pet flags, turnover times, client type, guest count,
+ *  and rule_key (a job rule's departure check: lib/departureCheck).
  *  The client type comes from crew_job_context (as `clients.client_type`), not a
  *  clients embed: once crew read scope is on, crew can't read the client row
  *  unless the company lets them contact clients. */
 export const jobMetaRead = (jobId: string): CacheRead => ({
   key: `jobmeta:${jobId}`,
   q: async () => withJobContext(await supabase.from('jobs')
-    .select('seam_access_code, laundry_done_onsite, pet_fee_applied, checkout_time, checkin_time, window_minutes, urgency, reservation_id, property_reservations(guest_count, pet_count, platform, reservation_id)')
+    .select('seam_access_code, laundry_done_onsite, pet_fee_applied, checkout_time, checkin_time, window_minutes, urgency, reservation_id, rule_key, property_reservations(guest_count, pet_count, platform, reservation_id)')
     .eq('id', jobId)
     .maybeSingle(), jobContext, jobId),
 })
