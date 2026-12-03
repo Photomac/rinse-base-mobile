@@ -19,7 +19,7 @@
 //   • the screen: counts and "+ Add counts" only where allowed, Mark low on
 //     every consumable regardless, the "Already flagged low here" card and
 //     each item's "Flagged low since" line;
-//   • the job screen offers Supplies on inspections too;
+//   • the job screen offers Supplies on inspections and departure checks too;
 //   • the two-choice switch (tenants.restock_two_choice, CKS Perfections
 //     2026-11-10): only an explicit true turns it on; its own read, saved by
 //     the day pack; on, Mark low becomes "Opened the last one" / "Out", both a
@@ -151,7 +151,7 @@ check('the prep card tags each open flag with its kind, Out over the last one', 
 ], [true, true])
 const detail = read('src/screens/JobDetailScreen.tsx')
 // Not on a finished clean the crew only read (lib/finishedClean).
-check('the job screen offers Supplies on inspections too', /\{\(!isTask \|\| isInspection\) && !readOnly && \(\s*<TouchableOpacity style=\{styles\.actionChip\} onPress=\{\(\) => setShowInventory\(true\)\}>/.test(detail), true)
+check('the job screen offers Supplies on inspections and departure checks too', /\{\(!isTask \|\| isInspection \|\| isDepartureCheck\) && !readOnly && \(\s*<TouchableOpacity style=\{styles\.actionChip\} onPress=\{\(\) => setShowInventory\(true\)\}>/.test(detail), true)
 
 // ── Strings ──────────────────────────────────────────────────────────────────
 const i18n = read('src/lib/i18n.ts')
