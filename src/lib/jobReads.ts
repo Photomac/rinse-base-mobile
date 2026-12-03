@@ -257,7 +257,7 @@ export const crewNoteAckRead = (jobId: string, userId: string): CacheRead => ({
 export const jobMetaRead = (jobId: string): CacheRead => ({
   key: `jobmeta:${jobId}`,
   q: async () => withJobContext(await supabase.from('jobs')
-    .select('seam_access_code, laundry_done_onsite, pet_fee_applied, checkout_time, checkin_time, window_minutes, urgency, reservation_id, rule_key, property_reservations(guest_count, pet_count, platform, reservation_id)')
+    .select('seam_access_code, laundry_done_onsite, pet_fee_applied, checkout_time, checkin_time, window_minutes, urgency, rule_key, reservation_id, property_reservations(guest_count, pet_count, platform, reservation_id)')
     .eq('id', jobId)
     .maybeSingle(), jobContext, jobId),
 })

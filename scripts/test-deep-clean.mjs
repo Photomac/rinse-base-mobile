@@ -12,7 +12,8 @@
 //   • the card: the type sits after maintenance with 🧽, is unrated (no
 //     severity), saves the composed English title, clears its taps on reset,
 //     and shows each chip in the crew's language;
-//   • inspectors get the card too (JobDetailScreen: cleans and inspections);
+//   • inspectors get the card too (JobDetailScreen: cleans, inspections and
+//     a job rule's departure check);
 //   • every string it uses is in English, Spanish and Portuguese;
 //   • a photo of each thing tapped (CKS 2026-10-23): one slot per item and
 //     Other, the web's slots, read-back and missing rule over the same grid;
@@ -114,7 +115,7 @@ check("chips in the crew's language; Other's box capped like the title", [
 ], [true, true])
 const detail = read('src/screens/JobDetailScreen.tsx')
 // Not on a finished clean the crew only read (lib/finishedClean).
-check('inspectors get the card: cleans and inspections', /\{isStarted && \(!isTask \|\| isInspection\) && !readOnly && <IncidentReportCard /.test(detail), true)
+check('inspectors get the card: cleans, inspections and departure checks', /\{isStarted && \(!isTask \|\| isInspection \|\| isDepartureCheck\) && !readOnly && <IncidentReportCard /.test(detail), true)
 
 // ── A photo of each ──────────────────────────────────────────────────────────
 check('slots: tapped items in list order (with their chip key), then Other', D.deepCleanSlots(['fans', 'oven'], true, ' rugs '),
