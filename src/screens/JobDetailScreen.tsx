@@ -42,7 +42,7 @@ import { CANT_FINISH_PAUSE_NOTE, UNFINISHED_REASONS, canMarkUnfinished, finishin
 import { groupRooms, leftToDo, roomState } from '../lib/leftToDo'
 import { captureRequiredPhoto, captureCheckFirstPhoto } from '../lib/requiredPhotoCapture'
 
-import { SLATE_DARK, GOLD } from '../lib/theme'
+import { SLATE_DARK, GOLD, TEXT_MUTED } from '../lib/theme'
 import { currencySymbol } from '../lib/money'
 import { startLocationTracking, maybeStopLocationTracking } from '../lib/locationTracker'
 import { linkAnswering } from '../lib/netFetch'
@@ -71,6 +71,7 @@ import {
 import { questionType, normaliseAnswer, answerWrite, requiredItemBullets, ANSWER_MAX } from '../lib/lineAnswers'
 import { checklistCard, type ChecklistView } from '../lib/checklistCard'
 import { stopDetails } from '../lib/stopDetails'
+import { isDepartureCheck as departureCheckOf } from '../lib/departureCheck'
 import { checkFirstCard } from '../lib/checkFirstCard'
 import { timeTracker } from '../lib/timeTracker'
 import { stopInfo } from '../lib/stopInfo'
@@ -504,6 +505,13 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
   const isInspection = job.job_type === 'inspection'
   // Any internal task (laundry run, generic task): no property/checklist/photos.
   const isTask = !!job.job_type && job.job_type !== 'clean'
+  // A job rule's departure check (lib/departureCheck): a Task at the guest's
+  // checkout, ahead of the cleaners. Like a clean and an inspection it gets
+  // Lost & found / damage and Supplies; it is still a Task otherwise (no
+  // checklist, no stay rating, never the guest-ready inspection). rule_key
+  // isn't in the list screens' payload: it comes with the job's extras.
+  const [ruleKey, setRuleKey] = useState<string | null>((job as any).rule_key ?? null)
+  const isDepartureCheck = departureCheckOf(job.job_type, ruleKey)
   const loadVideosOwed = useCallback(() => {
     cachedRead(videosOwedRead(job.id)).then(r => setVideosOwed(videosFromOwedRows(r.data))).catch(() => {})
   }, [job.id])
@@ -732,6 +740,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
   // load began (an answer from before their change must not undo it).
   function showJobMeta(jr: any, flags: boolean) {
     if ((jr as any)?.seam_access_code) setAccessCode((jr as any).seam_access_code)
+    if (jr && 'rule_key' in (jr as any)) setRuleKey((jr as any).rule_key ?? null)
     if (jr) {
       if (flags) {
         setLaundryDoneOnsite(!!(jr as any).laundry_done_onsite)
@@ -2943,6 +2952,9 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
               <Text style={[styles.suppliesBtnText, { color: TEAL }]}>🧺 {t('laundry_form')}</Text>
             </TouchableOpacity>
           )}
+          {isDepartureCheck && !readOnly && (
+            <Text style={{ fontSize: 13, color: TEXT_MUTED, marginBottom: 10, lineHeight: 18 }}>🚪 {t(isStarted ? 'departure_hint_started' : 'departure_hint')}</Text>
+          )}
           {isInspection && (
             <TouchableOpacity style={[styles.suppliesBtn, { borderColor: GOLD }]} onPress={() => setShowInspection(true)}>
               <Text style={[styles.suppliesBtnText, { color: GOLD }]}>🔍 {t('insp_open')}</Text>
@@ -2989,11 +3001,11 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
                 <Text style={styles.actionChipLabel} numberOfLines={1}>{t('staging_photos')} ({stagingPhotos.length})</Text>
               </TouchableOpacity>
             )}
-            {/* Cleans and inspections: the home's supplies, and what's
+            {/* Cleans, inspections and departure checks: the home's supplies, and what's
                 already flagged low there (CKS, 2026-10-22: "visible to
                 cleaners AND inspectors while they're standing in the home").
                 Not on a finished clean the crew only read: the screen saves counts. */}
-            {(!isTask || isInspection) && !readOnly && (
+            {(!isTask || isInspection || isDepartureCheck) && !readOnly && (
               <TouchableOpacity style={styles.actionChip} onPress={() => setShowInventory(true)}>
                 <Text style={styles.actionChipIcon}>📦</Text>
                 {/* "Turnover restock" won't fit one line of a chip; two lines, shrunk if needed */}
@@ -3242,8 +3254,10 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
             scroll back up to it through incidentY. */}
         <View onLayout={e => { incidentY.current = e.nativeEvent.layout.y }}>
           {/* Cleans and inspections: inspectors report what they find on the
-              visit, a needed deep clean above all (CKS, 2026-10-22). */}
-          {isStarted && (!isTask || isInspection) && !readOnly && <IncidentReportCard job={job} user={user} rooms={roomsMeta} presetRoom={incidentRoom} presetKey={incidentKey} />}
+              visit, a needed deep clean above all (CKS, 2026-10-22). And a
+              departure check: the first eyes after checkout log lost items and
+              damage (Stellar Flips, 2026-12-03). */}
+          {isStarted && (!isTask || isInspection || isDepartureCheck) && !readOnly && <IncidentReportCard job={job} user={user} rooms={roomsMeta} presetRoom={incidentRoom} presetKey={incidentKey} />}
         </View>
 
         {/* Turnover checklist — cleans only; laundry runs use the reconciliation
