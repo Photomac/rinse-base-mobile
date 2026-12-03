@@ -875,6 +875,9 @@ export const translations = {
     sb_sent_title: 'Sent back',
     sb_sent_msg: 'It reaches {name} as soon as your photos upload.',
     // Inspection (Ch.7 §7.8) — a separate visit that verifies someone else's clean
+    // A job rule's departure check (lib/departureCheck): first eyes after checkout
+    departure_hint: 'Departure check: the first look after the guests leave. Once you start, report lost items and damage below, and count supplies.',
+    departure_hint_started: 'Departure check: report lost items and damage below, and count supplies (📦).',
     inspection: 'Inspection',
     insp_open: 'Inspection',
     insp_why: 'Inspecting because',
@@ -2215,6 +2218,8 @@ export const translations = {
     sb_sent_title: 'Devuelto',
     sb_sent_msg: 'Le llega a {name} en cuanto se suban tus fotos.',
     // Inspección (Cap.7 §7.8) — una visita aparte que verifica la limpieza de otra persona
+    departure_hint: 'Revisión de salida: la primera mirada cuando se van los huéspedes. Al empezar, reporta abajo objetos olvidados y daños, y cuenta los suministros.',
+    departure_hint_started: 'Revisión de salida: reporta abajo objetos olvidados y daños, y cuenta los suministros (📦).',
     inspection: 'Inspección',
     insp_open: 'Inspección',
     insp_why: 'Se inspecciona porque',
@@ -3544,6 +3549,8 @@ export const translations = {
     sb_sent_title: 'Devolvido',
     sb_sent_msg: 'Chega para {name} assim que suas fotos forem enviadas.',
     // Inspeção (Cap.7 §7.8) — uma visita separada que verifica a limpeza de outra pessoa
+    departure_hint: 'Vistoria de saída: o primeiro olhar depois que os hóspedes saem. Ao começar, informe abaixo objetos esquecidos e danos, e conte os suprimentos.',
+    departure_hint_started: 'Vistoria de saída: informe abaixo objetos esquecidos e danos, e conte os suprimentos (📦).',
     inspection: 'Inspeção',
     insp_open: 'Inspeção',
     insp_why: 'Inspecionando porque',
