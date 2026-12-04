@@ -135,7 +135,8 @@ async function companySettings(tenantId: string): Promise<CompanySettings | null
     // the app prints. Null → "$", what the app printed before.
     _currency: tenant?.currency || null,
     // >0 → tenant pays a laundry bonus for at least one destination
-    // (home / on-site / office / laundromat); gates the bag counter on cleans.
+    // (home / on-site / office / laundromat). Shows the bag counter on every
+    // clean; without it, only at linen homes (lib/laundryCard).
     _laundryBonus: Math.max(
       Number(tenant?.laundry_takehome_bonus || 0), Number(tenant?.laundry_onsite_bonus || 0),
       Number(tenant?.laundry_office_bonus || 0), Number(tenant?.laundry_laundromat_bonus || 0)),
