@@ -190,6 +190,8 @@ const scenarios: Record<string, () => Promise<void>> = {
       restockTwoChoiceTenantRead: () => R.restockTwoChoiceTenantRead(T),
       stayPhotosTenantRead: () => R.stayPhotosTenantRead(T),
       stayAtArrivalTenantRead: () => R.stayAtArrivalTenantRead(T),
+      // Does the company want an after photo (lib/afterPhotoOffline): one key per company, kept.
+      afterPhotoTenantRead: () => R.afterPhotoTenantRead(T),
       // "Start my day before a clean" (lib/timeFix): one key per company, kept.
       cleanStartNeedsDayRead: () => R.cleanStartNeedsDayRead(T),
       // "Fix my times" switch (lib/timeFix timeFixesOn): one key per company, kept.

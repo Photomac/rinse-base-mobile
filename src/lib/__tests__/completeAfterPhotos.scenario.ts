@@ -10,13 +10,21 @@
 // And (2026-10-25): online, the gate naming only photos still on this phone,
 // the Complete goes at the tap (lib/photoBlockers) instead of keeping the crew
 // clocked in until they upload; anything the phone can't answer still stops it.
+// And (2026-12-04, iClean): a Complete tapped with no signal and no after photo
+// at all was queued, refused five times in a minute and parked, and the crew
+// never heard. With no answer from the gate the phone now checks the after
+// photo itself (lib/afterPhotoOffline: the company's switch, photos on the
+// phone, the saved copy of the clean's photos, photos that went up from here),
+// and a queued Complete refused for photos none of which are on the phone is
+// parked at once and the crew told (onCompleteRefusedForPhotos).
 //
 // The runner also builds mutants (the hold removed, refused photos holding
 // forever, incident photos counted) and requires each one to FAIL here, so a
 // green run is evidence and not an accident.
 import { randomBytes } from 'node:crypto'
-import { writeThrough, flushOutbox, pendingOpCount, rejectedOps, onCompletePastRefusedPhotos } from '../outbox'
-import { enqueuePhoto, enqueueIncidentPhoto, persistCapturedPhoto, flushQueue, photosOnPhone, photosOnTheWay, announcePhotos } from '../photoQueue'
+import { writeThrough, flushOutbox, pendingOpCount, rejectedOps, onCompletePastRefusedPhotos, onCompleteRefusedForPhotos, overlayPending } from '../outbox'
+import { enqueuePhoto, enqueueIncidentPhoto, persistCapturedPhoto, flushQueue, photosOnPhone, photosOnTheWay, announcePhotos, photosLandedHere } from '../photoQueue'
+import { afterPhotoMissingNow, refusedForPhotosMessage } from '../afterPhotoOffline'
 import { completeWhileUploading } from '../photoBlockers'
 import { readHoldAnswer, whoHasThePhotos } from '../photosOnTheWay'
 import {
@@ -59,6 +67,10 @@ function shot(): string {
 // runs returns at once. One started while offline must finish before the test
 // flushes, or the test's own flush does nothing (outbox.scenario.ts settles too).
 async function backOnline() { db.online = true; await settle() }
+// The flush a queued write starts gives up (no signal) before the signal is
+// back, as on a phone. Else it may still be sending when the scenario's own
+// flushOutbox() is called, which then returns at once, before the outcome.
+async function signalBack() { await settle(); await backOnline() }
 
 // The server marks the clean completed before the outbox has taken the op out
 // of its queue: wait for both.
@@ -79,6 +91,7 @@ async function reset() {
   db.online = true; db.log = []; db.jobs.clear(); db.holdWrite = null; db.heldWrites = []; db.gate = defaultGate
   await AsyncStorage.setItem('writeOutbox', '[]')
   await AsyncStorage.setItem('writeOutboxRejected', '[]')
+  await AsyncStorage.setItem('rinsebase.photoQueue.landed.v1', '{}')
   reported.length = 0
   db.jobs.set('J1', 'in_progress')
 }
@@ -158,18 +171,24 @@ const afterRowOnServer = () => net.rows.push({ job_id: 'J1', photo_type: 'after'
   await backOnline()
   const told: any[] = []
   const offTold = onCompletePastRefusedPhotos(e => told.push(e))
+  const stillOpen: any[] = []
+  const offStillOpen = onCompleteRefusedForPhotos(e => stillOpen.push(e))
   for (let i = 0; i < 2; i++) { await flushQueue({ force: true }); await flushOutbox() }
   ok('photo refused twice: the Complete still waits (a passing refusal clears)',
     completes().length === 0 && rawQueue()[0]?.refusals === 2 && told.length === 0)
   await flushQueue({ force: true }); await flushOutbox()
   ok('…refused a 3rd time: the Complete goes and the server decides',
     completes().length === 1 && !!completes()[0].refused?.startsWith('RB_BLOCKED'))
-  ok('…the crew is told, with the server\'s reason', told.length === 1 && told[0].jobId === 'J1' && /row-level security/.test(told[0].error))
-  ok('…and the office (System Health)', reported.some(m => m.includes('past 1 photo the server keeps refusing')))
+  ok('…the gate needs that photo, and nothing on the phone will answer it: parked at once, not tried 5 times',
+    (await pendingOpCount()) === 0 && (await parked()) === 1 && completes().length === 1)
+  ok('…the crew is told once, in one alert: the clean is still open, and why its photos fail, with the server\'s reason',
+    told.length === 0 && stillOpen.length === 1 && stillOpen[0].jobId === 'J1' && stillOpen[0].refusedPhotos === 1
+    && /row-level security/.test(stillOpen[0].photoError) && JSON.stringify(stillOpen[0].codes) === '["no_after_photo"]')
+  ok('…and the office (System Health): sent past the photo, then parked at once',
+    reported.some(m => m.includes('past 1 photo the server keeps refusing')) && reported.some(m => m.includes('parked a queued Complete at once'))
+    && !reported.some(m => m.includes('after 5 rejections')))
   for (let i = 0; i < 4; i++) { await settle(); await flushOutbox() }
-  ok('…the gate needs that photo: refused 5 times, parked and reported, as any refusal',
-    (await pendingOpCount()) === 0 && (await parked()) === 1 && reported.some(m => m.includes('dropped update on jobs after 5 rejections')))
-  ok('…told once, not once a flush', told.length === 1)
+  ok('…told once, not once a flush, and not sent again', told.length === 0 && stillOpen.length === 1 && completes().length === 1)
   ok('…the photo itself is kept, failing, not lost', rawQueue().length === 1 && rawQueue()[0].lastErrorKind === 'server')
 
   // Same, and the gate doesn't need it (another after photo is on the server).
@@ -183,8 +202,134 @@ const afterRowOnServer = () => net.rows.push({ job_id: 'J1', photo_type: 'after'
   for (let i = 0; i < 3; i++) { await flushQueue({ force: true }); await flushOutbox() }
   ok('refused photo the gate doesn\'t need: after the 3rd refusal the Complete lands',
     db.jobs.get('J1') === 'completed' && completes().length === 1 && !completes()[0].refused)
-  ok('…the crew is told the photo is failing', told.length === 2 && told[1].refused === 1)
+  ok('…the crew is told the photo is failing (once the server has taken the Complete)', told.length === 1 && told[0].refused === 1 && stillOpen.length === 1)
   offTold()
+  offStillOpen()
+
+  // ── A Complete queued with no photo at all (iClean, 2026-12-04) ──────────
+  // The screen couldn't ask the gate and had no after-photo check of its own:
+  // the Complete was queued, refused five times in about a minute, parked, and
+  // the crew (told "queued") never heard. Two cleans stayed in progress.
+  await reset()
+  const parkedNow: any[] = []
+  const offParkedNow = onCompleteRefusedForPhotos(e => parkedNow.push(e))
+  db.online = false
+  await tapComplete()
+  await clockInNextClean()
+  ok('no photo, no signal: queued, and the clean reads as completed meanwhile',
+    (await pendingOpCount()) === 3 && (await overlayPending('jobs', [{ id: 'J1', status: 'in_progress' }]))[0].status === 'completed')
+  await signalBack()
+  await flushOutbox()
+  ok('signal back: the clock-out lands, the Complete is refused once and parked at once',
+    db.log[0]?.filters.includes('id=eq.TE-J1') && completes().length === 1 && !!completes()[0].refused && (await parked()) === 1)
+  ok('…the next clean\'s clock-in still goes, nothing left queued', db.log.some(e => e.values?.id === 'TE-J2') && (await pendingOpCount()) === 0)
+  ok('…the crew is told at once, with the gate\'s codes', parkedNow.length === 1 && parkedNow[0].jobId === 'J1'
+    && JSON.stringify(parkedNow[0].codes) === '["no_after_photo"]' && parkedNow[0].refusedPhotos === 0 && parkedNow[0].photoError === null)
+  ok('…the office too (System Health), as parked at once', reported.length === 1
+    && reported[0].includes('parked a queued Complete at once') && reported[0].includes('no_after_photo'))
+  ok('…the clean reads as in progress again: still open on the server, no queued write says otherwise',
+    db.jobs.get('J1') === 'in_progress' && (await overlayPending('jobs', [{ id: 'J1', status: 'in_progress' }]))[0].status === 'in_progress')
+  for (let i = 0; i < 3; i++) { await settle(); await flushOutbox() }
+  ok('…not sent again, told once', completes().length === 1 && parkedNow.length === 1)
+  // The crew takes the photo and taps Complete again.
+  await enqueuePhoto({ ...base, uri: shot() })
+  await flushQueue()
+  const again = await tapComplete()
+  ok('…an after photo, Complete again: it lands', !again.done.error && !again.done.queued && db.jobs.get('J1') === 'completed')
+
+  // A required shot (or a Check first photo) never taken: the same.
+  await reset()
+  db.gate = () => [{ code: 'missing_required_area_photo' }, { code: 'check_first_photo_missing' }]
+  db.online = false
+  await tapComplete()
+  await signalBack()
+  await flushOutbox()
+  ok('refused for a required shot and a Check first photo, none on the phone: parked at once, told with both codes',
+    (await parked()) === 1 && parkedNow.length === 2
+    && JSON.stringify(parkedNow[1].codes) === '["missing_required_area_photo","check_first_photo_missing"]')
+
+  // Refused for a photo AND something no photo answers: counted, as before.
+  await reset()
+  db.gate = () => [{ code: 'no_after_photo' }, { code: 'unchecked_required_item' }]
+  db.online = false
+  await tapComplete()
+  await signalBack()
+  await flushOutbox()
+  ok('refused for a photo and an unticked line: counted, not parked at once',
+    (await parked()) === 0 && (await outboxOps())[0]?.rejects === completes().length && completes().length < 5 && parkedNow.length === 2)
+  for (let i = 0; i < 4; i++) { await settle(); await flushOutbox() }
+  ok('…parked after 5, as any refusal, and the crew isn\'t told it\'s a photo',
+    (await parked()) === 1 && reported.some(m => m.includes('dropped update on jobs after 5 rejections')) && parkedNow.length === 2)
+  offParkedNow()
+
+  // What the crew reads.
+  const say = (k: string) => `<${k}>`
+  const fill = (text: string, v: Record<string, string>) => text + JSON.stringify(v)
+  ok('the crew\'s alert: the after photo by name, else the photos it needs; failing uploads in the same alert',
+    refusedForPhotosMessage({ codes: ['no_after_photo'], refusedPhotos: 0, photoError: null }, say, fill) === '<complete_refused_after_photo_msg>'
+    && refusedForPhotosMessage({ codes: ['missing_required_photo'], refusedPhotos: 0, photoError: null }, say, fill) === '<complete_refused_photos_msg>'
+    && refusedForPhotosMessage({ codes: ['no_after_photo'], refusedPhotos: 2, photoError: 'RLS' }, say, fill)
+      === '<complete_refused_after_photo_msg>\n\n<complete_refused_photos_failing>{"error":"RLS"}')
+
+  // ── Complete with no answer from the gate: the after photo, by what this phone knows ──
+  // JobDetailScreen.completeJob (lib/afterPhotoOffline), the IO as the screen
+  // wires it: the company's switch and the clean's photo rows from their saved
+  // copies, the real photo queue for the rest.
+  const noGate = (savedRows: any[] | null, required: any = true, job: any = { id: 'J1', job_type: 'clean' }) =>
+    afterPhotoMissingNow(job, {
+      setting: async () => (required === null ? null : { require_after_photo: required }),
+      savedRows: async () => savedRows,
+      onPhone: () => photosOnPhone(job.id),
+      landedHere: () => photosLandedHere(job.id),
+    })
+  await reset()
+  ok('no after photo anywhere, the company requires one: Complete stops at the tap', await noGate([]) === true)
+  ok('…only before and Check first photos saved: still stops',
+    await noGate([{ photo_type: 'before', check_first_line_id: null }, { photo_type: 'after', check_first_line_id: 'CF1' }]) === true)
+  ok('…an after photo in the saved copy: goes', await noGate([{ photo_type: 'after', check_first_line_id: null }]) === false)
+  ok('…a general photo counts too, as the gate counts it', await noGate([{ photo_type: 'general', check_first_line_id: null }]) === false)
+  ok('…the company doesn\'t require one: goes', await noGate([], false) === false)
+  ok('…not known whether it does (nothing saved, an older database): goes, as before', await noGate([], null) === false
+    && await noGate([], 'yes') === false)
+  ok('…no saved copy of the clean\'s photos: goes', await noGate(null) === false)
+  ok('…a copy saved by an older app, without the types: goes', await noGate([{ caption: null, checklist_item_id: null }]) === false)
+  ok('…the clean\'s own after photo column: goes', await noGate([], true, { id: 'J1', job_type: 'clean', after_photo_url: 'https://cdn.test/a.jpg' }) === false)
+  ok('…a laundry run never needs one', await noGate([], true, { id: 'J1', job_type: 'laundry_run' }) === false)
+  ok('…a fact that can\'t be read lets it go', await afterPhotoMissingNow({ id: 'J1' }, {
+    setting: async () => ({ require_after_photo: true }), savedRows: async () => [],
+    onPhone: async () => { throw new Error('queue unreadable') }, landedHere: () => photosLandedHere('J1'),
+  }) === false)
+
+  net.offline = true
+  await enqueuePhoto({ ...base, uri: shot() })
+  ok('an after photo still on the phone: goes (the outbox sends the Complete after it)', await noGate([]) === false)
+  await reset()
+  net.offline = true
+  await enqueuePhoto({ ...base, uri: shot(), check_first_line_id: 'CF1' })
+  await enqueuePhoto({ ...base, job_id: 'J2', uri: shot() })
+  ok('…a Check first photo, or another clean\'s after photo, is not this clean\'s after photo', await noGate([]) === true)
+
+  // One bar: the after photo got through, the screen's re-read of the clean's
+  // photos didn't, so the saved copy is from before it.
+  await reset()
+  await enqueuePhoto({ ...base, uri: shot() })
+  await flushQueue()
+  ok('an after photo that went up from here after the copy was saved: goes',
+    rawQueue().length === 0 && net.rows.length === 1 && await noGate([]) === false)
+  ok('…it answers nothing for another clean', await noGate([], true, { id: 'J2', job_type: 'clean' }) === true)
+  delete require.cache[require.resolve('../photoQueue')]
+  const queue3: typeof import('../photoQueue') = require('../photoQueue')
+  ok('…remembered across an app restart', (await queue3.photosLandedHere('J1')).length === 1)
+  await reset()
+  await enqueuePhoto({ ...base, uri: shot(), check_first_line_id: 'CF1' })
+  await enqueuePhoto({ ...base, photo_type: 'before', uri: shot() })
+  await flushQueue()
+  ok('…a Check first photo or a before photo that went up from here is not the after photo',
+    net.rows.length === 2 && (await photosLandedHere('J1')).length === 2 && await noGate([]) === true)
+  await reset()
+  await enqueueIncidentPhoto({ localUri: await persistCapturedPhoto(shot(), 'J1'), tenant_id: 'T', job_id: 'J1', user_id: 'U', incident_report_id: 'R1' })
+  await flushQueue()
+  ok('…an incident-form photo that went up (it only joins its report) isn\'t remembered', (await photosLandedHere('J1')).length === 0)
 
   // ── Photos the gate doesn't count don't hold it ──────────────────────────
   // A photo taken inside the incident form only joins its report.
