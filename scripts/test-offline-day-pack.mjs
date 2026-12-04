@@ -215,6 +215,8 @@ const SCENARIOS = [
   'stayPhotosRuleBeforeMigration',
   'stayAtArrivalRidesAlong',
   'stayAtArrivalBeforeMigration',
+  'afterPhotoSwitchRidesAlong',
+  'afterPhotoSwitchBeforeMigration',
 ]
 
 try {

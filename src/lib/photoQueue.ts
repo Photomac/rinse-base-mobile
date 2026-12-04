@@ -586,7 +586,7 @@ async function runPass(force: boolean): Promise<{ uploaded: number; noSignal: bo
     if (result.ok) {
       uploaded++
       await mutateQueue(cur => cur.filter(e => e.id !== entry.id))
-      if (jobPhoto && !entry.row_saved) emit({ uploadedJobId: entry.job_id })
+      if (jobPhoto && !entry.row_saved) { await noteLanded(entry); emit({ uploadedJobId: entry.job_id }) }
       // Only now: had the app died between deleting the file and rewriting the
       // queue, the entry would point at a file that no longer exists.
       try { await FileSystem.deleteAsync(resolveLocal(entry.localUri), { idempotent: true }) } catch { /* ignore */ }
@@ -608,7 +608,7 @@ async function runPass(force: boolean): Promise<{ uploaded: number; noSignal: bo
       // Network failures retry on every trigger — coverage returning is the fix.
       nextAttemptAt: result.kind === 'server' ? Date.now() + backoffMs(attempts) : undefined,
     }))
-    if (result.rowSaved && !entry.row_saved) emit({ uploadedJobId: entry.job_id })
+    if (result.rowSaved && !entry.row_saved) { await noteLanded(entry); emit({ uploadedJobId: entry.job_id }) }
     // After one "can't reach the server", the rest will fail the same way —
     // stop the pass instead of making each photo wait out its own timeout.
     // They keep their place and go on the next trigger.
@@ -908,6 +908,45 @@ export async function queuedShotList(jobId: string, opts?: { refused?: boolean }
     })
   }
   return shots
+}
+
+// ── Photos that went up from this phone ─────────────────────────────────────
+// A clean's photos that became job_photos rows from here, by what the gate
+// matches the after photo on (type, and whether it answers a Check first
+// line), kept a few days. Complete with no answer from the gate (lib/
+// afterPhotoOffline) reads them beside the saved copy of the clean's photos,
+// which can't show a photo that went up after it was saved: without them, an
+// after photo sent from here on one bar, the screen's copy saved before it,
+// would read as none, and Complete would ask for one it already has.
+const LANDED_KEY = 'rinsebase.photoQueue.landed.v1'
+const LANDED_KEEP_MS = 3 * 24 * 3600 * 1000
+
+export interface LandedPhoto { photo_type: string; check_first_line_id: string | null }
+type LandedByJob = Record<string, { at: number; photos: LandedPhoto[] }>
+
+async function readLanded(): Promise<LandedByJob> {
+  try { const raw = await AsyncStorage.getItem(LANDED_KEY); return raw ? JSON.parse(raw) : {} }
+  catch { return {} }
+}
+
+// Written by the upload pass only, one photo at a time: no two writers.
+async function noteLanded(entry: PendingPhoto): Promise<void> {
+  try {
+    const all = await readLanded()
+    const now = Date.now()
+    for (const id of Object.keys(all)) if (!(now - all[id].at < LANDED_KEEP_MS)) delete all[id]
+    const kind: LandedPhoto = { photo_type: entry.photo_type, check_first_line_id: entry.check_first_line_id ?? null }
+    const same = (p: LandedPhoto) => p.photo_type === kind.photo_type && !!p.check_first_line_id === !!kind.check_first_line_id
+    const had = all[entry.job_id]?.photos ?? []
+    all[entry.job_id] = { at: now, photos: had.some(same) ? had : [...had, kind] }
+    await AsyncStorage.setItem(LANDED_KEY, JSON.stringify(all))
+  } catch { /* best effort: at worst Complete with no signal asks for one more photo */ }
+}
+
+/** This clean's photos that went up from this phone in the last few days, one per kind. */
+export async function photosLandedHere(jobId: string): Promise<LandedPhoto[]> {
+  const mine = (await readLanded())[jobId]
+  return mine && Date.now() - mine.at < LANDED_KEEP_MS ? mine.photos : []
 }
 
 /** Jobs with anything still in the queue (lib/cachePrune keeps their offline copy). */

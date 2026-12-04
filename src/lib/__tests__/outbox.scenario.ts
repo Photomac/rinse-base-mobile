@@ -10,7 +10,7 @@
 // flushOutbox is guarded against re-entry — so tests SETTLE (macrotask tick)
 // before counting flushes, or the fire-and-forget flush eats one iteration.
 // That guard is by design; the settle is the test accommodating it.
-import { writeThrough, flushOutbox, pendingOpCount, rejectedOps, overlayPending, uuid4, onCompletePastRefusedPhotos } from '../outbox'
+import { writeThrough, flushOutbox, pendingOpCount, rejectedOps, overlayPending, uuid4, onCompletePastRefusedPhotos, onCompleteRefusedForPhotos } from '../outbox'
 import { net, reported, photos, photoLanded } from './outbox.mocks'
 
 let failures = 0
@@ -297,23 +297,31 @@ const settle = () => new Promise(r => setTimeout(r, 10))
     pastRefused.length === 1 && pastRefused[0].jobId === 'P3' && pastRefused[0].error.includes('row-level security'))
   ok('…and the office (System Health)', reported.length === reportedBeforeP + 1 && reported[reported.length - 1].includes('past 1 photo'))
 
-  // Same, and the gate needs that photo: the server's refusal counts as any
-  // other, so the Complete parks after five and is reported. Told once.
+  // Same, and the gate needs that photo, and nothing on this phone will answer
+  // it: refused for photos alone, the Complete parks at once instead of after
+  // five tries, and is reported. The crew is told once, in one alert: the clean
+  // is still open, and why its photos fail (iClean 2026-12-04).
+  const stillOpen: any[] = []
+  const offStillOpen = onCompleteRefusedForPhotos(e => stillOpen.push(e))
   net.online = false
   photos.set('P4', { waiting: 0, refused: 2, lastServerError: 'HTTP 400: refused' })
   net.blocked.set('P4', ['no_after_photo'])
   await writeThrough({ table: 'jobs', op: 'update', match: { id: 'P4' }, values: { status: 'completed' } })
   await settle()
   net.online = true
-  for (let i = 0; i < 4; i++) { await settle(); await flushOutbox() }
-  ok('refused photo the gate needs: the refusals are counted (4 flushes, still queued)',
-    (await pendingOpCount()) === 1 && pastRefused.length === 2)
-  await settle()
+  const triesBeforeP4 = completeTries
   await flushOutbox()
-  ok('…parked on the 5th and reported', (await pendingOpCount()) === 0 &&
-    (await rejectedOps()).length === rejectedBeforeP + 1 && reported[reported.length - 1].includes('dropped update on jobs'))
-  ok('…the crew was told once, not once a flush', pastRefused.length === 2)
+  ok('refused photo the gate needs: parked at once, not tried five times',
+    (await pendingOpCount()) === 0 && completeTries === triesBeforeP4 + 1 && (await rejectedOps()).length === rejectedBeforeP + 1)
+  ok('…reported: sent past the photos, then parked at once',
+    reported[reported.length - 2]?.includes('past 2 photos') && reported[reported.length - 1].includes('parked a queued Complete at once'))
+  ok('…the crew is told once, in one alert, with the server\'s reason for the photos',
+    pastRefused.length === 1 && stillOpen.length === 1 && stillOpen[0].jobId === 'P4' && stillOpen[0].refusedPhotos === 2
+    && stillOpen[0].photoError === 'HTTP 400: refused' && JSON.stringify(stillOpen[0].codes) === '["no_after_photo"]')
+  for (let i = 0; i < 3; i++) { await settle(); await flushOutbox() }
+  ok('…not sent again, told once', completeTries === triesBeforeP4 + 1 && pastRefused.length === 1 && stillOpen.length === 1)
   offPast()
+  offStillOpen()
   net.blocked.delete('P4')
   photos.delete('P3'); photos.delete('P4')
 
