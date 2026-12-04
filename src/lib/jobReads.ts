@@ -389,6 +389,16 @@ export const photoRequirementsRead = (addressId: string): CacheRead => ({
     .eq('address_id', addressId).order('sort_order'),
 })
 
+/** Does the company want an after photo on every clean (tenants.require_after_photo,
+ *  on by default: the gate's no_after_photo)? Read when a clean opens and in the
+ *  day pack, so Complete with no answer from the gate knows it (lib/
+ *  afterPhotoOffline). Nothing saved, or a database without it, is not known,
+ *  which lets the Complete go, as before. */
+export const afterPhotoTenantRead = (tenantId: string): CacheRead => ({
+  key: `tenafter:${tenantId}`,
+  q: () => tenantColumns(tenantId, ['require_after_photo']),
+})
+
 /** Does the company hold crews to the property's required shots
  *  (tenants.enforce_photo_requirements)? The shot counter shows only when on. */
 export const photoEnforceRead = (tenantId: string): CacheRead => ({
@@ -405,10 +415,12 @@ export const requirementShotsRead = (jobId: string): CacheRead => ({
     .order('created_at', { ascending: false }),
 })
 
-/** Photo counts per checklist item. */
+/** Photo counts per checklist item; with each photo's type and Check first
+ *  line, the saved copy also says whether the clean has its after photo
+ *  (lib/afterPhotoOffline, Complete with no answer from the gate). */
 export const itemPhotosRead = (jobId: string): CacheRead => ({
   key: `photos:${jobId}`,
-  q: () => supabase.from('job_photos').select('caption, checklist_item_id').eq('job_id', jobId),
+  q: () => supabase.from('job_photos').select('caption, checklist_item_id, photo_type, check_first_line_id').eq('job_id', jobId),
 })
 
 // ── Check first (lib/checkFirst.ts) ─────────────────────────────────────────
@@ -921,6 +933,8 @@ export function jobPackReads(job: any, user: any): PackRead[] {
   if (!isTask) reads.push(stayPhotosTenantRead(user.tenant_id))
   // ...and whether it rates at arrival, so Start opens the recorder with no signal.
   if (!isTask) reads.push(stayAtArrivalTenantRead(user.tenant_id))
+  // Whether every clean needs an after photo, so Complete knows with no signal.
+  if (!isTask) reads.push(afterPhotoTenantRead(user.tenant_id))
   // loadCheckFirst (cleans only): the clean's ticks, line photos and start are
   // read only at a property that has lines.
   if (!isTask && addrId) {

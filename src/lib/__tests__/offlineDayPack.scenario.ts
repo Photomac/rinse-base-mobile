@@ -121,7 +121,7 @@ function seedServer() {
   server.tables = {
     jobs,
     client_addresses: Object.values(ADDR).map(addressRow),
-    tenants: [{ id: T, video_walkthroughs_enabled: false, default_checkin_time: '16:00', default_checklist_seed: 'generated', checklist_execution_mode: 'detailed', crew_prep_linens: true, check_first_required: true, enforce_photo_requirements: true, crew_supply_counts: true, restock_two_choice: false, stay_rating_photos_required: 0, stay_rating_at_arrival: false, clock_in_location_required: false, lat: 34.87, lng: -111.76, home_base_precision: null, home_base_label: null }],
+    tenants: [{ id: T, video_walkthroughs_enabled: false, default_checkin_time: '16:00', default_checklist_seed: 'generated', checklist_execution_mode: 'detailed', crew_prep_linens: true, check_first_required: true, enforce_photo_requirements: true, crew_supply_counts: true, restock_two_choice: false, stay_rating_photos_required: 0, stay_rating_at_arrival: false, require_after_photo: true, clock_in_location_required: false, lat: 34.87, lng: -111.76, home_base_precision: null, home_base_label: null }],
     job_assignments: jobs.flatMap(j => j.crew.map((c: any) => ({ job_id: j.id, user_id: c.user_id, is_lead: c.is_lead, users: { id: c.user_id, full_name: NAMES[c.user_id] } }))),
     address_checklist_templates: [
       { id: 'tp1', address_id: 'A2', room: 'Kitchen', title: 'Wipe counters', sort_order: 1, requires_photo: false },
@@ -2155,6 +2155,28 @@ const scenarios: Record<string, () => Promise<void>> = {
     ok('a database without the switch\'s column: the pack still saves', (await c.prefetchDays(CREW)).status === 'saved')
     ok('…nothing saved for the refused read', !cached(`sraten:${T}`))
     ok('…and the photo number still saves beside it', cachedVal(`srpten:${T}`)?.stay_rating_photos_required === 1, JSON.stringify(cachedVal(`srpten:${T}`)))
+  },
+
+  // The after photo (tenants.require_after_photo, iClean 2026-12-04): the pack
+  // saves the company's switch with the day, so Complete with no signal knows
+  // whether the clean needs one (lib/afterPhotoOffline). A database without the
+  // column refuses the read: the pack still saves, nothing is saved for it (not
+  // known: the Complete goes, as before).
+  async afterPhotoSwitchRidesAlong() {
+    setClock(EVENING); seedServer(); seedSession()
+    server.tables.job_photos = [{ id: 'P1', job_id: 'J-red', caption: null, checklist_item_id: null, photo_type: 'after', check_first_line_id: null }]
+    const c = load()
+    ok('the pack saves', (await c.prefetchDays(CREW)).status === 'saved')
+    ok('…with the company\'s after-photo switch', cachedVal(`tenafter:${T}`)?.require_after_photo === true, JSON.stringify(cachedVal(`tenafter:${T}`)))
+    ok('…and the clean\'s photo rows, with their types', cachedVal('photos:J-red')?.[0]?.photo_type === 'after' && 'check_first_line_id' in (cachedVal('photos:J-red')?.[0] ?? {}), JSON.stringify(cachedVal('photos:J-red')))
+  },
+  async afterPhotoSwitchBeforeMigration() {
+    setClock(EVENING); seedServer(); seedSession()
+    server.missingColumns = { tenants: ['require_after_photo'] }
+    const c = load()
+    ok('a database without the after-photo switch: the pack still saves', (await c.prefetchDays(CREW)).status === 'saved')
+    ok('…nothing saved for the refused read', !cached(`tenafter:${T}`))
+    ok('…and the arrival switch still saves beside it', cached(`sraten:${T}`), JSON.stringify(cachedVal(`sraten:${T}`)))
   },
 
   // Whatever goes wrong inside a load, Supplies' and the walkthrough's

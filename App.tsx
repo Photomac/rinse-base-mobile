@@ -41,7 +41,8 @@ import { clearDataCache, readCacheEntry } from './src/lib/dataCache'
 import { clearCarriedPhotos } from './src/lib/carriedPhotoFiles'
 import { setCurrentTz, setMultiMarket, fmtTimeAt } from './src/lib/timezone'
 import { setCurrentCurrency } from './src/lib/money'
-import { flushOutbox, onOutboxDrained, onCompletePastRefusedPhotos, overlayPending } from './src/lib/outbox'
+import { flushOutbox, onOutboxDrained, onCompletePastRefusedPhotos, onCompleteRefusedForPhotos, overlayPending } from './src/lib/outbox'
+import { refusedForPhotosMessage } from './src/lib/afterPhotoOffline'
 import { prefetchDays, isDayChangePush } from './src/lib/offlinePrefetch'
 import { tappedJobId, onScreen, tapRouter, loadTappedJob, tapLedger, type TapIO } from './src/lib/pushTap'
 import { scheduleJobById } from './src/lib/jobReads'
@@ -626,6 +627,21 @@ function AppInner() {
     check()
     const sub = AppState.addEventListener('change', (state) => { if (state === 'active') check() })
     return () => sub.remove()
+  }, [user?.id])
+
+  // A queued Complete the server refused for photos, none of them on this
+  // phone, was parked at once (lib/outbox): the clean is still open on the
+  // server. The crew is told now, and the clean opens (as a tapped push would,
+  // waiting behind a full screen) to take the photo and tap Complete again.
+  // The job on screen, if it is that one, reads as in progress again.
+  useEffect(() => {
+    if (!user) return
+    return onCompleteRefusedForPhotos(e => {
+      setSelectedJob((prev: any) => (prev?.id === e.jobId && prev.status === 'completed' ? { ...prev, status: 'in_progress' } : prev))
+      tapRef.current?.tap(e.jobId)
+      const tt = tRef.current
+      Alert.alert(`📸 ${tt('complete_refused_photos_title')}`, refusedForPhotosMessage(e, tt, ti))
+    })
   }, [user?.id])
 
   // Back on the tabs: a tap that waited opens now.

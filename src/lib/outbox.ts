@@ -61,6 +61,14 @@
 //   goes the moment the last photo lands. A photo the server keeps refusing
 //   stops holding it (photoQueue.ts says when): the Complete goes and the server
 //   decides, and the crew and the office are told the photos are failing.
+// - A queued Complete the gate refuses for photos alone, while none of that
+//   clean's photos are left on this phone to wait for, is parked at once
+//   (2026-12-04). Nothing on the phone can change the answer, so the five
+//   tries only burned a minute before the same park, and the crew, long told
+//   "queued", never heard the clean was still open: two stayed in progress
+//   with no photos (iClean). It is reported to the office, the crew is told
+//   at once (onCompleteRefusedForPhotos: add the photo, tap Complete again),
+//   and with the op gone from the queue the clean reads as in progress again.
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { supabase } from './supabase'
 import { reportClientError } from './errorReporter'
@@ -383,6 +391,28 @@ export function onCompletePastRefusedPhotos(fn: (e: CompletePastRefusedPhotos) =
   return () => { pastRefusedListeners.delete(fn) }
 }
 
+/** The gate's blocker codes in a refusal ("RB_BLOCKED: [{code…}]"). */
+function blockerCodes(err: any): string[] {
+  const msg = String(err?.message ?? '')
+  if (!msg.startsWith('RB_BLOCKED: ')) return []
+  try {
+    const list = JSON.parse(msg.slice('RB_BLOCKED: '.length))
+    return Array.isArray(list) ? list.map((b: any) => String(b?.code ?? '')).filter(Boolean) : []
+  } catch { return [] }
+}
+
+// Told when a queued Complete was parked at once: the gate refused it for
+// photos and none of the clean's are on this phone (App.tsx tells the crew the
+// clean isn't finished and opens it). `refusedPhotos`: it had gone past photos
+// the server keeps refusing; said here, in the same alert, instead of
+// onCompletePastRefusedPhotos (iOS drops a second alert raised at once).
+export interface CompleteRefusedForPhotos { jobId: string; codes: string[]; refusedPhotos: number; photoError: string | null }
+const refusedForPhotosListeners = new Set<(e: CompleteRefusedForPhotos) => void>()
+export function onCompleteRefusedForPhotos(fn: (e: CompleteRefusedForPhotos) => void): () => void {
+  refusedForPhotosListeners.add(fn)
+  return () => { refusedForPhotosListeners.delete(fn) }
+}
+
 // Run before a queued Complete is sent: a walkthrough clip's record has to reach
 // the server first, or the gate refuses it (lib/videoQueue registers). A hook
 // because videoQueue already imports this file. Never holds the Complete back.
@@ -474,6 +504,9 @@ async function flushPass(): Promise<number> {
     const op = q.find(x => !waitingOnPhotos.has(cleanOf(x) ?? ''))
     if (!op) break
     const completes = completesClean(op)
+    // Going past photos the server keeps refusing: the crew is told once the
+    // server has answered (below), in one alert.
+    let pastRefused: CompletePastRefusedPhotos | null = null
     if (completes) {
       await Promise.all([...beforeQueuedComplete].map(fn => fn().catch(() => {})))
       // A photo queue that can't be read holds nothing: the server decides.
@@ -486,19 +519,25 @@ async function flushPass(): Promise<number> {
           JSON.stringify({ id: op.id, job_id: completes }),
           'outbox',
         )
-        const e: CompletePastRefusedPhotos = { jobId: completes, refused: photos.refused, error: photos.lastServerError }
-        pastRefusedListeners.forEach(fn => { try { fn(e) } catch { /* a listener's problem */ } })
+        pastRefused = { jobId: completes, refused: photos.refused, error: photos.lastServerError }
       }
     }
     const res = await applyOp(retarget(op, await readAliases()))
+    // A photo was queued between the check and the send: wait for it, uncounted.
+    const heldForPhotos = !!res.error && res.status !== 0 && await refusedForPhotosOnPhone(op, res.error)
+    // Refused for photos alone and none on this phone to wait for: parked now.
+    const parkForPhotos = !!completes && !!res.error && res.status !== 0 && !heldForPhotos && blockedForPhotosOnly(res.error)
+    if (pastRefused && !parkForPhotos) {
+      const e = pastRefused
+      pastRefusedListeners.forEach(fn => { try { fn(e) } catch { /* a listener's problem */ } })
+    }
     if (!res.error) {
       await writeQueue((await readQueue()).filter(x => x.id !== op.id))
       sent++
       continue
     }
     if (res.status === 0) break // still offline — keep everything, retry later
-    // A photo was queued between the check and the send: wait for it, uncounted.
-    if (await refusedForPhotosOnPhone(op, res.error)) { waitingOnPhotos.add(completes!); continue }
+    if (heldForPhotos) { waitingOnPhotos.add(completes!); continue }
     if (isShiftStartConflict(op, res.error)) {
       const settled = await resolveShiftStart(op)
       if (settled === 'resolved') { sent++; continue }
@@ -525,8 +564,8 @@ async function flushPass(): Promise<number> {
     const rejects = (op.rejects || 0) + 1
     const msg = String(res.error?.message || res.error)
     const cur = await readQueue()
-    if (rejects >= MAX_REJECTS) {
-      console.warn('outbox: dropping op after repeated server rejections', op.table, msg)
+    if (rejects >= MAX_REJECTS || parkForPhotos) {
+      console.warn(parkForPhotos ? 'outbox: parking a Complete refused for photos not on this phone' : 'outbox: dropping op after repeated server rejections', op.table, msg)
       // Ops grouped with it assume it landed (a delete of the rows it was
       // replacing): applying them alone would lose data, so they park too.
       const groupMates = op.group ? cur.filter(x => x.group === op.group && x.id !== op.id) : []
@@ -535,7 +574,9 @@ async function flushPass(): Promise<number> {
       // admin_error_log (admin System Health) and leave it visible on the
       // crew's Profile screen via rejectedOps() until dismissed.
       reportClientError(
-        `outbox: dropped ${op.op} on ${op.table} after ${rejects} rejections — ${msg}` +
+        (parkForPhotos
+          ? `outbox: parked a queued Complete at once, refused for photos with none on this phone — ${msg}`
+          : `outbox: dropped ${op.op} on ${op.table} after ${rejects} rejections — ${msg}`) +
           (groupMates.length ? ` (+${groupMates.length} grouped op${groupMates.length > 1 ? 's' : ''} parked with it)` : ''),
         JSON.stringify({ id: op.id, values: op.values, match: op.match }).slice(0, 2000),
         'outbox',
@@ -544,6 +585,12 @@ async function flushPass(): Promise<number> {
       for (const mate of groupMates) await appendRejected({ ...mate, lastError: `parked with ${op.op} on ${op.table}: ${msg}` })
       const parked = new Set([op.id, ...groupMates.map(x => x.id)])
       await writeQueue(cur.filter(x => !parked.has(x.id)))
+      if (parkForPhotos) {
+        const e: CompleteRefusedForPhotos = {
+          jobId: completes!, codes: blockerCodes(res.error), refusedPhotos: pastRefused?.refused ?? 0, photoError: pastRefused?.error ?? null,
+        }
+        refusedForPhotosListeners.forEach(fn => { try { fn(e) } catch { /* a listener's problem */ } })
+      }
       continue
     }
     await writeQueue(cur.map(x => x.id === op.id ? { ...x, rejects, lastError: msg } : x))
