@@ -37,6 +37,7 @@ import { useLang } from '../contexts/LangContext'
 import { useMachineTranslation } from '../lib/machineTranslate'
 import { ti, localeFor } from '../lib/i18n'
 import { bagLine } from '../lib/laundryBags'
+import { isLinenHome, showsLaundryCard } from '../lib/laundryCard'
 import { PAUSE_REASONS, pauseReasonLabel } from '../lib/pauseReason'
 import { CANT_FINISH_PAUSE_NOTE, UNFINISHED_REASONS, canMarkUnfinished, finishingAt, isPausedClean, pausedText } from '../lib/unfinishedReason'
 import { groupRooms, leftToDo, roomState } from '../lib/leftToDo'
@@ -60,7 +61,7 @@ import { noteCachedJobs } from '../lib/cachePrune'
 import { mapsUrl, withPropertyLocation, type MapsAddress } from '../lib/mapsLink'
 // Every cached read here is built in lib/jobReads, shared with the offline day
 // pack (lib/offlinePrefetch) so what it saves is exactly what this screen reads.
-import { crewClockRead, checkFirstStartRead, videosOwedRead, stayAtArrivalTenantRead, cleanStartNeedsDayRead, dashShiftRead } from '../lib/jobReads'
+import { crewClockRead, checkFirstStartRead, videosOwedRead, stayAtArrivalTenantRead, cleanStartNeedsDayRead, dashShiftRead, inventoryItemsRead } from '../lib/jobReads'
 import { dayNeededFirst, dayRunningFrom } from '../lib/timeFix'
 import { videosInBlockers, videosInRefusal, videosFromOwedRows, videosStillOwed, arrivalOnClean } from '../lib/videosOwed'
 import { queuedJobVideos, announceVideos, flushVideoQueue, type WalkthroughType, type QueuedJobVideo } from '../lib/videoQueue'
@@ -126,15 +127,17 @@ const EN_ROUTE_FROM = ['pending_approval', 'scheduled', 'en_route']
 // dropped at office / dropped at laundromat) — covers Elle's split and any
 // other shop's. Writes the same laundry_runs row a laundromat task uses
 // (keyed by this job), so payroll's bonus math and the laundry reports pick
-// it up with zero extra plumbing. Rendered only when the tenant pays a bonus
-// for at least one destination (user._laundryBonus > 0).
+// it up with zero extra plumbing. Rendered when the tenant pays a bonus for at
+// least one destination (user._laundryBonus > 0), or at a home whose linen the
+// company does, so bags dropped at the office reach the Linen board's dirty
+// shelf with no bonus set (lib/laundryCard).
 const LAUNDRY_MODES = [
   { key: 'bags_taken_home' as const,    labelKey: 'laundry_bags_home' as const },
   { key: 'bags_onsite' as const,        labelKey: 'laundry_bags_onsite' as const },
   { key: 'bags_to_office' as const,     labelKey: 'laundry_bags_office' as const },
   { key: 'bags_to_laundromat' as const, labelKey: 'laundry_bags_laundromat' as const },
 ]
-function TakeHomeLaundryCard({ job, user, bagColor, readOnly = false }: { job: any; user: any; bagColor?: string | null; readOnly?: boolean }) {
+function TakeHomeLaundryCard({ job, user, bagColor, readOnly = false, paysBonus = true }: { job: any; user: any; bagColor?: string | null; readOnly?: boolean; paysBonus?: boolean }) {
   const { t } = useLang()
   const [bags, setBags] = useState<Record<string, number>>({ bags_taken_home: 0, bags_onsite: 0, bags_to_office: 0, bags_to_laundromat: 0 })
   const [rowUserId, setRowUserId] = useState<string | null>(null)
@@ -175,7 +178,7 @@ function TakeHomeLaundryCard({ job, user, bagColor, readOnly = false }: { job: a
   return (
     <View style={styles.card}>
       <Text style={styles.sectionTitle}>🧺 {t('laundry_card_title')}</Text>
-      <Text style={{ fontSize: 12, color: '#6B7280', marginTop: 2, marginBottom: 10 }}>{t('laundry_card_hint')}</Text>
+      <Text style={{ fontSize: 12, color: '#6B7280', marginTop: 2, marginBottom: 10 }}>{t(paysBonus ? 'laundry_card_hint' : 'laundry_card_hint_nobonus')}</Text>
       {bagColor && <Text style={{ fontSize: 12, fontWeight: '700', color: '#92400E', backgroundColor: '#FEF3C7', alignSelf: 'flex-start', paddingVertical: 3, paddingHorizontal: 8, borderRadius: 6, marginBottom: 10 }}>🧺 {bagColor}</Text>}
       {LAUNDRY_MODES.map(({ key, labelKey }) => (
         <View key={key} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
@@ -439,6 +442,9 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
   const [recordForOpen, setRecordForOpen] = useState(false)
   const [bagColor, setBagColor] = useState<string | null>(null)
   const [bagCount, setBagCount] = useState<number | null>(null)
+  // The company does this home's linen (lib/laundryCard): the Laundry card
+  // shows here even when it pays no laundry bonus.
+  const [linenHome, setLinenHome] = useState(false)
   // The job's extras, its crew and the property's notes (lib/stopDetails):
   // read at once, each saved copy within a few seconds on a weak signal, the
   // live answer replacing it when it comes.
@@ -617,6 +623,14 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
     cachedRead(stayAtArrivalTenantRead(user.tenant_id))
       .then(r => setRateAtArrival(!r.error && (r.data as any)?.stay_rating_at_arrival === true))
       .catch(() => {})
+    // Whether the company does this home's linen (lib/laundryCard), from the
+    // Supplies list's saved read (the day pack keeps it). No answer is no.
+    const linenAddr = job.client_addresses?.id || job.address_id
+    if (!isTask && linenAddr) {
+      cachedRead(inventoryItemsRead(linenAddr))
+        .then(r => setLinenHome(!r.error && isLinenHome(r.data)))
+        .catch(() => {})
+    }
   }, [])
 
   // Live mirror of teammates' phones + the owner dashboard: stream checklist
@@ -3525,7 +3539,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
 
         {/* Take-home laundry — cleaner bags laundry on a clean and washes it at
             home for the per-bag bonus. Only shows when the tenant pays one. */}
-        {isStarted && !isTask && !isResidential && user._laundryBonus > 0 && <TakeHomeLaundryCard job={job} user={user} bagColor={tx(bagColor)} readOnly={readOnly} />}
+        {isStarted && !isTask && !isResidential && showsLaundryCard(user._laundryBonus, linenHome) && <TakeHomeLaundryCard job={job} user={user} bagColor={tx(bagColor)} readOnly={readOnly} paysBonus={user._laundryBonus > 0} />}
 
         {/* All laundry done on-site — one-tap flag, counted per crew on Payroll */}
         {isStarted && !isTask && !isResidential && (
