@@ -52,6 +52,41 @@ const sources = {
   // No imports: as is.
   'photoBlockers.ts': read('src/lib/photoBlockers.ts'),
   'photosOnTheWay.ts': read('src/lib/photosOnTheWay.ts'),
+  // Imports ./photoBlockers only.
+  'afterPhotoOffline.ts': read('src/lib/afterPhotoOffline.ts'),
+}
+
+// What can't run here (the screen, App.tsx): pinned to how they use what does.
+// Complete with no answer from the gate asks lib/afterPhotoOffline before
+// anything stops or queues it, with the company's switch and the clean's photo
+// rows from their saved copies (both kept by the day pack too); a Complete
+// parked for photos opens the clean, back in progress, with one alert.
+const PINS = [
+  ['src/screens/JobDetailScreen.tsx', 'Complete with no gate answer checks the after photo', [
+    `    if (gateErr) {\n`,
+    `      const noAfterPhoto = await afterPhotoMissingNow(job, {\n        setting: () => known(afterPhotoTenantRead(user.tenant_id)),\n        savedRows: () => known(itemPhotosRead(job.id)),\n        onPhone: () => photosOnPhone(job.id),\n        landedHere: () => photosLandedHere(job.id),\n      }).catch(() => false)`,
+    `        if (!answering) return readCacheEntry(r.key)`,
+  ]],
+  ['src/screens/JobDetailScreen.tsx', 'the screen keeps the switch\'s saved copy', [`if (!isTask) cachedRead(afterPhotoTenantRead(user.tenant_id)).catch(() => {})`]],
+  ['src/lib/jobReads.ts', 'the day pack keeps it too', [`if (!isTask) reads.push(afterPhotoTenantRead(user.tenant_id))`, `key: \`tenafter:\${tenantId}\``]],
+  ['src/lib/jobReads.ts', 'the saved copy of a clean\'s photos has their types', [`'caption, checklist_item_id, photo_type, check_first_line_id'`]],
+  ['App.tsx', 'a parked Complete opens the clean, in progress, with one alert', [
+    `return onCompleteRefusedForPhotos(e => {`,
+    `prev?.id === e.jobId && prev.status === 'completed' ? { ...prev, status: 'in_progress' } : prev`,
+    `tapRef.current?.tap(e.jobId)`,
+    `refusedForPhotosMessage(e, tt, ti)`,
+  ]],
+]
+for (const [file, what, texts] of PINS) {
+  const text = read(file)
+  for (const t of texts) if (!text.includes(t)) { console.error(`test-complete-after-photos: ${file} (${what}) no longer contains: ${t}`); process.exit(1) }
+}
+{
+  const screen = read('src/screens/JobDetailScreen.tsx')
+  const check = screen.indexOf('await afterPhotoMissingNow(job, {')
+  if (check < 0 || check > screen.indexOf('    // What still stops the Complete.')) {
+    console.error('test-complete-after-photos: JobDetailScreen checks the after photo after the Complete is decided'); process.exit(1)
+  }
 }
 
 // Each must make at least one assertion fail (or the scenario stall).
@@ -112,6 +147,49 @@ const MUTANTS = [
     `case 'blocked': return Array.isArray(data.blockers) && data.blockers.length > 0`, `case 'blocked': return true`],
   ['the crew is told their own phone is a teammate\'s', 'photosOnTheWay.ts',
     `.filter(w => w.user_id !== me)`, `.filter(w => !!w)`],
+  // A queued Complete refused for photos none of which are on the phone
+  // (iClean 2026-12-04): parked at once, the crew told.
+  ['a Complete refused for its photos is tried 5 times, the crew never told', 'outbox.ts',
+    `const parkForPhotos = !!completes && !!res.error && res.status !== 0 && !heldForPhotos && blockedForPhotosOnly(res.error)`, `const parkForPhotos = false`],
+  ['a Complete refused for a photo and an unticked line is parked at once', 'outbox.ts',
+    `!heldForPhotos && blockedForPhotosOnly(res.error)`, `!heldForPhotos && String(res.error?.message).startsWith('RB_BLOCKED')`],
+  ['the crew isn\'t told the Complete was parked', 'outbox.ts',
+    `        refusedForPhotosListeners.forEach(fn => { try { fn(e) } catch { /* a listener's problem */ } })\n`, ``],
+  ['two alerts at once for one parked Complete', 'outbox.ts',
+    `if (pastRefused && !parkForPhotos) {`, `if (pastRefused) {`],
+  ['the parked Complete is reported as dropped after 5', 'outbox.ts',
+    `? \`outbox: parked a queued Complete at once, refused for photos with none on this phone — \${msg}\``, `? \`outbox: dropped after 5 rejections — \${msg}\``],
+  // Complete with no answer from the gate (lib/afterPhotoOffline, photoQueue.photosLandedHere).
+  ['an after photo that went up from here isn\'t remembered', 'photoQueue.ts',
+    `if (jobPhoto && !entry.row_saved) { await noteLanded(entry); emit(`, `if (jobPhoto && !entry.row_saved) { emit(`],
+  ['another clean\'s landed photos answer this one', 'photoQueue.ts',
+    `const mine = (await readLanded())[jobId]`, `const mine = Object.values(await readLanded())[0]`],
+  ['a Check first photo that went up counts as the after photo', 'photoQueue.ts',
+    `check_first_line_id: entry.check_first_line_id ?? null }`, `check_first_line_id: null }`],
+  ['an incident-form photo is remembered as the clean\'s', 'photoQueue.ts',
+    `if (jobPhoto && !entry.row_saved) { await noteLanded(entry); emit(`, `if (!entry.row_saved) { await noteLanded(entry); if (jobPhoto) emit(`],
+  ['not knowing the company\'s switch stops the Complete', 'afterPhotoOffline.ts',
+    `if (f.required !== true) return false`, `if (f.required === false) return false`],
+  ['no saved copy of the photos stops the Complete', 'afterPhotoOffline.ts',
+    `if (!Array.isArray(f.savedRows)) return false`, `if (!Array.isArray(f.savedRows)) return true`],
+  ['a copy without the types reads as no after photo', 'afterPhotoOffline.ts',
+    `  if (f.savedRows.some(r => !r || typeof r !== 'object' || !('photo_type' in r))) return false\n`, ``],
+  ['an after photo still on the phone is ignored', 'afterPhotoOffline.ts',
+    `if (f.onPhone.some(isAfterPhoto) || f.landedHere.some(isAfterPhoto)) return false`, `if (f.landedHere.some(isAfterPhoto)) return false`],
+  ['an after photo that went up from here is ignored', 'afterPhotoOffline.ts',
+    `if (f.onPhone.some(isAfterPhoto) || f.landedHere.some(isAfterPhoto)) return false`, `if (f.onPhone.some(isAfterPhoto)) return false`],
+  ['a laundry run is asked for an after photo', 'afterPhotoOffline.ts',
+    `  if (f.job?.job_type === 'laundry_run') return false\n`, ``],
+  ['the clean\'s own after photo column is ignored', 'afterPhotoOffline.ts',
+    `  if (f.job?.after_photo_url || f.job?.guest_ready_photo_url) return false\n`, ``],
+  ['a fact that can\'t be read stops the Complete', 'afterPhotoOffline.ts',
+    `if (!onPhone || !landedHere) return false`, `if (!onPhone || !landedHere) return true`],
+  ['a general photo isn\'t counted as the after photo', 'photoBlockers.ts',
+    `return (p.photo_type === 'after' || p.photo_type === 'general') && !p.check_first_line_id`, `return p.photo_type === 'after' && !p.check_first_line_id`],
+  ['the crew\'s alert forgets the failing photos', 'afterPhotoOffline.ts',
+    `return e.refusedPhotos > 0 ?`, `return false ?`],
+  ['the crew\'s alert names the after photo for any photo', 'afterPhotoOffline.ts',
+    `const main = e.codes.includes('no_after_photo') ?`, `const main = true ?`],
 ]
 
 function run(files, { quiet }) {
@@ -128,8 +206,9 @@ function run(files, { quiet }) {
       [`'../photoQueue'`, `'./photoQueue'`],
       [`'../photoBlockers'`, `'./photoBlockers'`],
       [`'../photosOnTheWay'`, `'./photosOnTheWay'`],
+      [`'../afterPhotoOffline'`, `'./afterPhotoOffline'`],
     ], 'completeAfterPhotos.scenario.ts'))
-    execSync('npx --yes esbuild outbox.ts photoQueue.ts photoBlockers.ts photosOnTheWay.ts sha256.ts timezone.ts photoQueue.mocks.ts completeAfterPhotos.mocks.ts scenario.ts --format=cjs --platform=node --outdir=out --log-level=warning', {
+    execSync('npx --yes esbuild outbox.ts photoQueue.ts photoBlockers.ts photosOnTheWay.ts afterPhotoOffline.ts sha256.ts timezone.ts photoQueue.mocks.ts completeAfterPhotos.mocks.ts scenario.ts --format=cjs --platform=node --outdir=out --log-level=warning', {
       cwd: work, stdio: ['ignore', 'ignore', 'inherit'],
     })
     execSync('node out/scenario.js', { cwd: work, stdio: quiet ? 'pipe' : 'inherit' })

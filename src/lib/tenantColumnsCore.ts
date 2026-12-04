@@ -40,6 +40,7 @@ export const TENANT_SETTING_COLUMNS = [
   'stay_rating_photos_required',
   'stay_rating_at_arrival',
   'crew_prep_linens',
+  'require_after_photo',
 ] as const
 
 export type TenantColumn = (typeof TENANT_SETTING_COLUMNS)[number]

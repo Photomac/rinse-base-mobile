@@ -40,7 +40,7 @@ const ROW = {
   video_walkthroughs_enabled: true, default_checkin_time: '16:00', default_checklist_seed: 'generated', checklist_execution_mode: 'detailed',
   enforce_photo_requirements: true, check_first_required: false, clock_in_location_required: true, lat: 34.8, lng: -111.7,
   home_base_precision: 'exact', home_base_label: 'Office', crew_supply_counts: true, restock_two_choice: false,
-  stay_rating_photos_required: 2, stay_rating_at_arrival: false, crew_prep_linens: true,
+  stay_rating_photos_required: 2, stay_rating_at_arrival: false, crew_prep_linens: true, require_after_photo: true,
 }
 
 // A fake request: answers after a tick (or when released), records what it was asked.
@@ -135,13 +135,13 @@ for (const mode of ['offline', 'throws']) {
 const reads = readFileSync(join(repo, 'src/lib/jobReads.ts'), 'utf8')
 const code = reads.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')
 const uses = [...code.matchAll(/tenantColumns\((?:tenantId|user\.tenant_id), \[([^\]]+)\](?:, '(list)')?\)/g)].map(m => ({ cols: m[1].split(',').map(s => s.trim().replace(/'/g, '')), list: !!m[2] }))
-check('the twelve settings reads go through it', uses.length, 12)
+check('the thirteen settings reads go through it', uses.length, 13)
 check('…naming only listed columns', uses.flatMap(u => u.cols).filter(c => !TENANT_SETTING_COLUMNS.includes(c)), [])
 check('…and every listed column is some read\'s (nothing asked that no read wants)', TENANT_SETTING_COLUMNS.filter(c => !uses.some(u => u.cols.includes(c))), [])
 check('…the checklist mode as a list, the rest as one row', uses.filter(u => u.list).map(u => u.cols), [['checklist_execution_mode']])
 const keyOf = name => (code.match(new RegExp(`${name}[^]*?key: \`([a-z:]+)\\$`)) || [])[1]
-check('…each keeps its own offline key', ['tenantVideoRead', 'tenantSeedRead', 'tenantModeRead', 'photoEnforceRead', 'checkFirstTenantRead', 'clockInRuleRead', 'supplyCountsTenantRead', 'restockTwoChoiceTenantRead', 'stayPhotosTenantRead', 'stayAtArrivalTenantRead'].map(keyOf),
-  ['tenvideo:', 'tenseed:', 'tenmode:', 'tenphotoreq:', 'cften:', 'cilrule:', 'scten:', 'rtcten:', 'srpten:', 'sraten:'])
+check('…each keeps its own offline key', ['tenantVideoRead', 'tenantSeedRead', 'tenantModeRead', 'photoEnforceRead', 'checkFirstTenantRead', 'clockInRuleRead', 'supplyCountsTenantRead', 'restockTwoChoiceTenantRead', 'stayPhotosTenantRead', 'stayAtArrivalTenantRead', 'afterPhotoTenantRead'].map(keyOf),
+  ['tenvideo:', 'tenseed:', 'tenmode:', 'tenphotoreq:', 'cften:', 'cilrule:', 'scten:', 'rtcten:', 'srpten:', 'sraten:', 'tenafter:'])
 const ownTenantReads = [...code.matchAll(/from\('tenants'\)\s*\.select\('([^']+)'\)/g)].map(m => m[1])
 // clean_start_needs_day (lib/timeFix) is read only when Start is tapped on a
 // day-shift clean, and crew_time_fixes (lib/timeFix timeFixesOn) only at End

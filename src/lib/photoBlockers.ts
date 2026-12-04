@@ -29,6 +29,12 @@ export interface PhotoOnPhone {
   check_first_line_id: string | null
 }
 
+/** A photo the gate counts as the clean's after photo (no_after_photo), on the
+ *  phone or a saved job_photos row: after or general, not a Check first photo. */
+export function isAfterPhoto(p: { photo_type?: string | null; check_first_line_id?: string | null }): boolean {
+  return (p.photo_type === 'after' || p.photo_type === 'general') && !p.check_first_line_id
+}
+
 export function answeredOnPhone(b: GateBlocker, photos: PhotoOnPhone[]): boolean {
   switch (b.code) {
     // A named property shot: its requirement only, no caption fallback.
@@ -41,7 +47,7 @@ export function answeredOnPhone(b: GateBlocker, photos: PhotoOnPhone[]): boolean
         (!p.checklist_item_id && b.task != null && p.caption === b.task))
     // Any after or general photo that isn't a Check first photo.
     case 'no_after_photo':
-      return photos.some(p => (p.photo_type === 'after' || p.photo_type === 'general') && !p.check_first_line_id)
+      return photos.some(isAfterPhoto)
     // A Check first line's photo (requirement_id = the line's id).
     case 'check_first_photo_missing':
       return !!b.requirement_id && photos.some(p => p.check_first_line_id === b.requirement_id)

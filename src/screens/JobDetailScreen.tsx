@@ -52,16 +52,17 @@ import { punchStamp } from '../lib/punchStamp'
 import { clockInFields, fmtClockInDistance, notCheckedRole, type ClockInDecision } from '../lib/clockInGate'
 import { checkClockIn, clockInRule, clockInSite, recordRefusal } from '../lib/clockInLocation'
 import { passNeedsLocation } from '../lib/needsLocation'
-import { flushQueue, pendingStatus, PendingStatus, onPhotoQueueChange, photoQueueActive, photosOnPhone, photosOnTheWay, queuedShots } from '../lib/photoQueue'
+import { flushQueue, pendingStatus, PendingStatus, onPhotoQueueChange, photoQueueActive, photosOnPhone, photosOnTheWay, queuedShots, photosLandedHere } from '../lib/photoQueue'
 import { shotsShown, withoutShot, withShotStates, type RoomShot, type ShotState } from '../lib/roomShots'
 import { completeWhileUploading, type WhileUploading } from '../lib/photoBlockers'
 import { readHoldAnswer, whoHasThePhotos, type HoldAnswer } from '../lib/photosOnTheWay'
-import { cachedRead, readSoon } from '../lib/dataCache'
+import { cachedRead, readSoon, readCacheEntry, type CacheRead } from '../lib/dataCache'
+import { afterPhotoMissingNow } from '../lib/afterPhotoOffline'
 import { noteCachedJobs } from '../lib/cachePrune'
 import { mapsUrl, withPropertyLocation, type MapsAddress } from '../lib/mapsLink'
 // Every cached read here is built in lib/jobReads, shared with the offline day
 // pack (lib/offlinePrefetch) so what it saves is exactly what this screen reads.
-import { crewClockRead, checkFirstStartRead, videosOwedRead, stayAtArrivalTenantRead, cleanStartNeedsDayRead, dashShiftRead, inventoryItemsRead } from '../lib/jobReads'
+import { crewClockRead, checkFirstStartRead, videosOwedRead, stayAtArrivalTenantRead, cleanStartNeedsDayRead, dashShiftRead, inventoryItemsRead, afterPhotoTenantRead, itemPhotosRead } from '../lib/jobReads'
 import { dayNeededFirst, dayRunningFrom } from '../lib/timeFix'
 import { videosInBlockers, videosInRefusal, videosFromOwedRows, videosStillOwed, arrivalOnClean } from '../lib/videosOwed'
 import { queuedJobVideos, announceVideos, flushVideoQueue, type WalkthroughType, type QueuedJobVideo } from '../lib/videoQueue'
@@ -631,6 +632,10 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
         .then(r => setLinenHome(!r.error && isLinenHome(r.data)))
         .catch(() => {})
     }
+    // Whether the company wants an after photo, saved for a Complete with no
+    // answer from the gate (lib/afterPhotoOffline). Goes with the settings
+    // reads above in the company's one settings request (lib/tenantColumnsCore).
+    if (!isTask) cachedRead(afterPhotoTenantRead(user.tenant_id)).catch(() => {})
   }, [])
 
   // Live mirror of teammates' phones + the owner dashboard: stream checklist
@@ -2270,6 +2275,38 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
           Alert.alert(`🎥 ${t('walkthrough_sending_title')}`, t('walkthrough_sending_msg'))
           return
         }
+      }
+    }
+    // The after photo, with no answer from the gate (no signal, or it failed):
+    // by what this phone knows (lib/afterPhotoOffline). Queued without one, the
+    // Complete was refused when it landed, five times in a minute, and parked,
+    // and some cleans were never completed (iClean, 2026-12-04).
+    if (gateErr) {
+      // Live where the link answers (briefly: the saved copy after 3 s), else
+      // the saved copy at once.
+      const known = async (r: CacheRead): Promise<any> => {
+        if (!answering) return readCacheEntry(r.key)
+        const got = await readSoon(r, 3_000)
+        return got.error ? null : got.data
+      }
+      setSaving(true)
+      const noAfterPhoto = await afterPhotoMissingNow(job, {
+        setting: () => known(afterPhotoTenantRead(user.tenant_id)),
+        savedRows: () => known(itemPhotosRead(job.id)),
+        onPhone: () => photosOnPhone(job.id),
+        landedHere: () => photosLandedHere(job.id),
+      }).catch(() => false)
+      setSaving(false)
+      if (noAfterPhoto) {
+        Alert.alert(
+          `📸 ${t('photo_required_alert')}`,
+          t('add_after_photo_msg'),
+          [
+            { text: t('add_photo_btn'), onPress: () => { setActivePhotoItem(null); setShowPhotos(true) } },
+            { text: t('cancel'), style: 'cancel' }
+          ]
+        )
+        return
       }
     }
     // What still stops the Complete.
