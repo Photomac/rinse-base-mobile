@@ -565,6 +565,13 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
   // deliberately excluded — pause closes the entry too, and that state already
   // has its Resume action.
   const isStrandedInProgress = job.status === 'in_progress' && !activeEntry && !isPaused
+  // Paused, and the crew is in fact done: Complete shows beside Resume. The
+  // pause already closed the entry, so the Complete writes no time (the gap
+  // since the pause is not paid). At iClean (12/04) crews picked "Other" to
+  // leave cleans they had finished, and 109 stayed open: none could be
+  // completed from the phone without clocking back in. Not on a clean paused
+  // with "Can't finish today": that one goes on another day, by Resume.
+  const pausedCanComplete = isPaused && !unfinishedAt
   // Check first: who may tick (the server takes a tick only from someone on the
   // clean, or the office), and when the clean started, as the gate reads it (a
   // line written after that doesn't block it).
@@ -1843,6 +1850,34 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
 
   async function handlePause() {
     setShowPauseModal(true)
+  }
+
+  // Complete, as its button asks it: an inspection goes to its form (it is
+  // closed by filing a result); anything else is asked first, with the time on
+  // the clock. The button, clocked in, stranded or paused, and the Pause
+  // sheet's "I'm finished".
+  function askComplete() {
+    if (isInspection) { setShowInspection(true); return }
+    // elapsedMinutes is the sum of CLOSED entries once the timer stops, so it
+    // stays accurate for a stranded or paused clean; only shown when there is
+    // actually time on the clock.
+    Alert.alert(
+      t('complete_job_confirm'),
+      elapsedMinutes > 0 ? `${t('total_time')}: ${fmtDuration(elapsedMinutes)}` : '',
+      [
+        { text: t('cancel'), style: 'cancel' },
+        { text: t('complete_job'), onPress: completeJob }
+      ],
+    )
+  }
+
+  // "I'm finished" on the Pause sheet: not a pause, the Complete (which clocks
+  // out itself). No pause reason is written. The sheet closes first: iOS drops
+  // an alert raised while a sheet is still closing.
+  function finishFromPause() {
+    setShowPauseModal(false)
+    setPauseReason('')
+    setTimeout(askComplete, 650)
   }
 
   async function confirmPause() {
@@ -3191,27 +3226,14 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
                   <Text style={styles.clockBtnText}>⏸ {t('pause')}</Text>
                 </TouchableOpacity>
               )}
-              {(isClockedIn || isStrandedInProgress) && !completeNotOnClean && (
-                <TouchableOpacity style={[styles.clockBtn, { backgroundColor: '#10B981', flex: 1 }]} onPress={() => {
-                  if (isInspection) { setShowInspection(true); return }
-                  // elapsedMinutes is the sum of CLOSED entries once the timer
-                  // stops, so it stays accurate for a stranded job; only show
-                  // it when there is actually time on the clock.
-                  Alert.alert(
-                    t('complete_job_confirm'),
-                    elapsedMinutes > 0 ? `${t('total_time')}: ${fmtDuration(elapsedMinutes)}` : '',
-                    [
-                      { text: t('cancel'), style: 'cancel' },
-                      { text: t('complete_job'), onPress: completeJob }
-                    ],
-                  )
-                }} disabled={saving}>
-                  <Text style={styles.clockBtnText}>✓ {isInspection ? t('insp_complete') : t('complete_job')}</Text>
-                </TouchableOpacity>
-              )}
               {isPaused && !notOnThisClean && (
                 <TouchableOpacity style={[styles.clockBtn, { backgroundColor: TEAL }]} onPress={handleResume} disabled={saving}>
                   {saving ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.clockBtnText}>{t('resume')}</Text>}
+                </TouchableOpacity>
+              )}
+              {(isClockedIn || isStrandedInProgress || pausedCanComplete) && !completeNotOnClean && (
+                <TouchableOpacity style={[styles.clockBtn, { backgroundColor: '#10B981', flex: 1 }]} onPress={askComplete} disabled={saving}>
+                  <Text style={styles.clockBtnText}>✓ {isInspection ? t('insp_complete') : t('complete_job')}</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -3702,7 +3724,18 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>⏸ {t('pause_title')}</Text>
-            <Text style={styles.modalSub}>{t('pause_subtitle')}</Text>
+            {/* Done here: the Complete, not a pause (iClean 12/04). Where
+                Complete gives way to "not on this clean", so does this. */}
+            {!completeNotOnClean && (
+              <TouchableOpacity
+                style={[styles.reasonBtn, { backgroundColor: '#10B981', borderColor: '#10B981', marginBottom: 16 }]}
+                onPress={finishFromPause}
+                disabled={saving}
+              >
+                <Text style={[styles.reasonBtnText, { color: '#fff', fontWeight: '700' }]}>✓ {isInspection ? t('insp_complete') : t('pause_finished')}</Text>
+              </TouchableOpacity>
+            )}
+            <Text style={styles.modalSub}>{t('pause_coming_back')}</Text>
             {PAUSE_REASONS.map(({ value, key }) => (
               <TouchableOpacity
                 key={value}
