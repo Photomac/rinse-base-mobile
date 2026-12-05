@@ -323,7 +323,8 @@ export const translations = {
     allow_camera_access: 'Allow camera access',
     allow_photo_access: 'Allow photo access',
     // Pause reasons
-    pause_title: 'Why are you leaving?', pause_subtitle: 'This helps calculate your hours accurately',
+    pause_title: 'Why are you leaving?', pause_coming_back: 'Coming back to it? Pick why:',
+    pause_finished: "I'm finished — complete the clean",
     pause_job: 'Pause job', waiting_laundry: 'Waiting for laundry', going_another_job: 'Going to another job',
     supply_run: 'Supply run', waiting_access: 'Waiting for access', break_time: 'Break', other: 'Other',
     // SOS
@@ -1689,7 +1690,8 @@ export const translations = {
     allow_camera_access: 'Permite acceso a la cámara',
     allow_photo_access: 'Permite acceso a las fotos',
     // Pause reasons
-    pause_title: '¿Por qué te vas?', pause_subtitle: 'Esto ayuda a calcular tus horas correctamente',
+    pause_title: '¿Por qué te vas?', pause_coming_back: '¿Vas a volver? Elige por qué:',
+    pause_finished: 'Terminé — completar la limpieza',
     pause_job: 'Pausar trabajo', waiting_laundry: 'Esperando lavandería', going_another_job: 'Ir a otro trabajo',
     supply_run: 'Buscar materiales', waiting_access: 'Esperando acceso', break_time: 'Descanso', other: 'Otro',
     // SOS
@@ -3025,7 +3027,8 @@ export const translations = {
     allow_camera_access: 'Permita o acesso à câmera',
     allow_photo_access: 'Permita o acesso às fotos',
     // Pause reasons
-    pause_title: 'Por que você está saindo?', pause_subtitle: 'Isso ajuda a calcular suas horas corretamente',
+    pause_title: 'Por que você está saindo?', pause_coming_back: 'Vai voltar? Escolha o motivo:',
+    pause_finished: 'Terminei — concluir a limpeza',
     pause_job: 'Pausar serviço', waiting_laundry: 'Esperando a lavanderia', going_another_job: 'Indo para outro serviço',
     supply_run: 'Buscar materiais', waiting_access: 'Esperando acesso', break_time: 'Pausa', other: 'Outro',
     // SOS

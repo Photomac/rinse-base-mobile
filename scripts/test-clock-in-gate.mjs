@@ -80,7 +80,7 @@ check('Clock in and Resume are hidden when not on the clean; the note shows in t
 // inspection closes by filing its result, which that rule doesn't touch.
 check('Complete gives way to the note when not on the clean, timed and daily; an inspection keeps its button',
   [/const completeNotOnClean = notOnThisClean && !isInspection/.test(screen),
-   /\{\(isClockedIn \|\| isStrandedInProgress\) && !completeNotOnClean && \(\s*<TouchableOpacity/.test(screen),
+   /\{\(isClockedIn \|\| isStrandedInProgress \|\| pausedCanComplete\) && !completeNotOnClean && \(\s*<TouchableOpacity/.test(screen),
    /\) : completeNotOnClean \? \(\s*<View[^>]*>\s*<Text[^>]*>\{t\('not_on_this_clean'\)\}/.test(screen),
    (screen.match(/onPress: completeJob/g) || []).length], [true, true, true, 2])
 check('Pause is not gated (a running entry can still be closed)',
