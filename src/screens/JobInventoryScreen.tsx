@@ -13,6 +13,7 @@ import { ti, localeFor, type TranslationKey } from '../lib/i18n'
 import { fmtDate } from '../lib/timezone'
 // What's already flagged low at the home, and who sees counts.
 import { countsAllowed, type ItemFlag } from '../lib/restockView'
+import { setPartsLookup, type LinenTypeRow } from '../lib/linenSets'
 import { SLATE_DARK, GOLD } from '../lib/theme'
 
 const NAVY = SLATE_DARK
@@ -38,6 +39,8 @@ interface Item {
   par_level: number | null
   unit: string | null
   room_id: string | null
+  /** The line's linen type, when the office linked one (lib/linenSets). */
+  linen_item_type_id?: string | null
 }
 
 import { roomLabel } from '../lib/rooms'
@@ -75,6 +78,8 @@ export function JobInventoryScreen({ job, user, onBack, focusRoomId }: Props) {
   const [saved, setSaved] = useState(false)
   // inventory_id → delta against par for this turnover (turnover_linen_extras).
   const [extras, setExtras] = useState<Record<string, number>>({})
+  // The company's linen types: what a set holds shows under it (Todd, 2026-12-07).
+  const [linenTypes, setLinenTypes] = useState<LinenTypeRow[]>([])
   // Lines the crew changed since the list loaded: a live answer that comes in
   // after the saved copy keeps them (lib/suppliesCard rebaseLines).
   const editedRef = useRef<Set<string>>(new Set())
@@ -99,6 +104,7 @@ export function JobInventoryScreen({ job, user, onBack, focusRoomId }: Props) {
     setItems(v.items as Item[])
     setRooms(v.rooms)
     setExtras(v.extras)
+    setLinenTypes(v.linenTypes as LinenTypeRow[])
     setOpen(v.open)
     setCrewCounts(v.crewCounts)
     setTwoChoice(v.twoChoice === true)
@@ -227,6 +233,9 @@ export function JobInventoryScreen({ job, user, onBack, focusRoomId }: Props) {
     items: rows,
   }))
   const sections = [...roomSections, ...catSections]
+  // A linen line → what its sets hold, in the crew's language where the vocab has it.
+  const setParts = setPartsLookup(linenTypes, (n: string) => tv(lang, n))
+
   // What this turnover packs to: the property's standing par plus whatever the
   // office added for this booking on the Linen Pull Sheet. Floored at 0 so a
   // negative delta larger than the par can't ask for negative towels.
@@ -327,6 +336,8 @@ export function JobInventoryScreen({ job, user, onBack, focusRoomId }: Props) {
                   const extra = extras[item.id] || 0
                   const target = linenTarget(item)
                   const done = target > 0 && row.qty_used >= target
+                  // What the sets hold, counted out for this clean: "2 × King fitted sheet · …".
+                  const pieces = target > 0 ? setParts(item, target) : ''
                   return (
                     <View key={item.id} style={styles.itemRow}>
                       <View style={styles.itemHead}>
@@ -344,6 +355,7 @@ export function JobInventoryScreen({ job, user, onBack, focusRoomId }: Props) {
                         ) : (
                           <Text style={styles.itemMeta}>{t('par')}: {par}</Text>
                         )}
+                        {!!pieces && <Text style={styles.itemPieces}>{pieces}</Text>}
                       </View>
                       <View style={styles.itemControls}>
                         <View style={styles.qtyGroup}>
@@ -541,6 +553,7 @@ const styles = StyleSheet.create({
   itemHead: { marginBottom: 8 },
   itemName: { fontSize: 14, fontWeight: '600', color: NAVY },
   itemMeta: { fontSize: 11, color: '#94A3B8', marginTop: 2 },
+  itemPieces: { fontSize: 12, color: '#475569', marginTop: 3 },
   itemControls: { flexDirection: 'row', alignItems: 'flex-end', gap: 12 },
   // Two choices beside counts can be wider than a small phone: they wrap to their own line.
   itemControlsWrap: { flexWrap: 'wrap' },

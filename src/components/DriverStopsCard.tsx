@@ -32,6 +32,7 @@ import { driverStopsRead, driverLinenReads, driverPickupReads, driverReturnRead 
 import { linenFor, stopsByDay, stopFinished, primaryTick, crewFirstNames, pickupsByPlace, orderByPickup, minutesToClock, returnTick, nextReturn, type LinenRow, type ExtraRow, type PickupPlace, type LinenReturn, type ReturnPlace } from '../lib/driverStops'
 import { fmtWallTime } from '../lib/nextArrival'
 import { bagLine } from '../lib/laundryBags'
+import { setPartsLookup, partNames, type LinenTypeRow } from '../lib/linenSets'
 import { fmtTimeAt, fmtDate, dayKey, todayKey } from '../lib/timezone'
 import { GOLD_MUTED, SLATE, BORDER, TEXT, TEXT_MUTED } from '../lib/theme'
 import { mapsUrl } from '../lib/mapsLink'
@@ -45,6 +46,8 @@ export function DriverStopsCard({ user, reloadKey }: { user: any; reloadKey?: un
   const [stops, setStops] = useState<any[]>([])
   const [linen, setLinen] = useState<LinenRow[]>([])
   const [extras, setExtras] = useState<ExtraRow[]>([])
+  // The company's linen types: what each set holds, shown under it (lib/linenSets).
+  const [types, setTypes] = useState<LinenTypeRow[]>([])
   const [names, setNames] = useState<Map<string, string>>(new Map())
   // Pickup time by property id, minutes after midnight on its clock.
   const [pickups, setPickups] = useState<Map<string, number>>(new Map())
@@ -73,16 +76,20 @@ export function DriverStopsCard({ user, reloadKey }: { user: any; reloadKey?: un
       const pick = driverPickupReads(user, rows)
       // The pickup reads fail on their own (a database without the column):
       // no pickup times then, and the rest of the card as it was.
-      const [l, x, pp, pc, r] = await Promise.all([cachedRead(reads.linen), cachedRead(reads.extras),
+      const [l, x, pp, pc, r, ty] = await Promise.all([cachedRead(reads.linen), cachedRead(reads.extras),
         cachedRead(pick.places).catch(() => ({ data: null, error: true })),
         cachedRead(pick.company).catch(() => ({ data: null, error: true })),
-        cachedRead(driverReturnRead(user, today)).catch(() => ({ data: null, error: true }))])
+        cachedRead(driverReturnRead(user, today)).catch(() => ({ data: null, error: true })),
+        // Fails alone on a database without the pieces: no pieces show then.
+        cachedRead(reads.types).catch(() => ({ data: null, error: true }))])
       const places = pp.error ? [] : ((pp.data as PickupPlace[]) ?? [])
       const linenRows = ((l.data as any[]) ?? []) as LinenRow[]
-      // Owner-typed linen names in the driver's language; seeded ones resolve locally.
-      const m = await translateTexts(lang, [...new Set(linenRows.map(r => r.item_name))]).catch(() => new Map<string, string>())
+      const typeRows = ty.error ? [] : (((ty.data as any[]) ?? []) as LinenTypeRow[])
+      // Owner-typed linen names (and set pieces) in the driver's language; seeded ones resolve locally.
+      const m = await translateTexts(lang, [...new Set([...linenRows.map(r => r.item_name), ...partNames(typeRows)])]).catch(() => new Map<string, string>())
       if (cancelled) return
       setLinen(linenRows)
+      setTypes(typeRows)
       setExtras(((x.data as any[]) ?? []) as ExtraRow[])
       setRet(((r.data as any) ?? null) as LinenReturn)
       setNames(m)
@@ -97,6 +104,8 @@ export function DriverStopsCard({ user, reloadKey }: { user: any; reloadKey?: un
   if (stops.length === 0) return null
 
   const linenName = (s: string) => names.get(normalizeText(s)) ?? tv(lang, s)
+  // What a set holds, counted out for the stop: "2 × King fitted sheet · …".
+  const setParts = setPartsLookup(types, linenName)
   const ticksOf = (s: any): Ticks => ticked[s.id] ?? { linen_dropped_at: s.linen_dropped_at, linen_collected_at: s.linen_collected_at }
 
   async function mark(stop: any, step: 'dropped' | 'collected', done: boolean) {
@@ -186,9 +195,19 @@ export function DriverStopsCard({ user, reloadKey }: { user: any; reloadKey?: un
             <Text style={styles.fold}>{openItems[s.id] ? '▾' : '▸'} {t('driver_whats_in')} ({items.length})</Text>
           </TouchableOpacity>
         )}
-        {items.length > 0 && openItems[s.id] && (
-          <Text style={styles.line}>{items.map(i => `${i.qty} × ${linenName(i.name)}`).join(' · ')}</Text>
-        )}
+        {items.length > 0 && openItems[s.id] && (() => {
+          // A set with pieces gets its own line and its pieces under it, so the
+          // driver checks each sheet in the bag (Todd, 2026-12-07); a list with
+          // no sets that say what's in them stays one line.
+          const pieces = items.map(i => setParts({ item_name: i.name, linen_item_type_id: i.linen_item_type_id }, i.qty))
+          if (!pieces.some(Boolean)) return <Text style={styles.line}>{items.map(i => `${i.qty} × ${linenName(i.name)}`).join(' · ')}</Text>
+          return items.map((i, k) => (
+            <View key={`${s.id}:${k}`}>
+              <Text style={styles.line}>{i.qty} × {linenName(i.name)}</Text>
+              {!!pieces[k] && <Text style={styles.pieces}>{pieces[k]}</Text>}
+            </View>
+          ))
+        })()}
         {!bags && items.length === 0 && <Text style={styles.muted}>{t('driver_no_bags')}</Text>}
         {/* Picked up first (CKS, 2026-11-04): their day starts with the bags at
             the office. Neither is highlighted until one is ticked. */}
@@ -276,6 +295,7 @@ const styles = StyleSheet.create({
   stopHead: { fontSize: 14, fontWeight: '700', color: TEXT },
   link: { fontSize: 13, color: SLATE, marginTop: 4, textDecorationLine: 'underline' },
   line: { fontSize: 13, color: TEXT, marginTop: 4 },
+  pieces: { fontSize: 12, color: TEXT_MUTED, marginTop: 1, marginLeft: 12 },
   bags: { fontSize: 14, fontWeight: '700', color: TEXT, marginTop: 6 },
   pickup: { fontSize: 14, fontWeight: '700', color: SLATE, marginTop: 6 },
   fold: { fontSize: 13, color: SLATE, marginTop: 4, fontWeight: '600' },

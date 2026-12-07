@@ -188,6 +188,8 @@ const scenarios: Record<string, () => Promise<void>> = {
       openRestockRead: () => R.openRestockRead(A),
       supplyCountsTenantRead: () => R.supplyCountsTenantRead(T),
       restockTwoChoiceTenantRead: () => R.restockTwoChoiceTenantRead(T),
+      // The company's linen types, what each set holds (lib/linenSets): one key per company, kept.
+      linenTypesRead: () => R.linenTypesRead(T),
       stayPhotosTenantRead: () => R.stayPhotosTenantRead(T),
       stayAtArrivalTenantRead: () => R.stayAtArrivalTenantRead(T),
       // Does the company want an after photo (lib/afterPhotoOffline): one key per company, kept.
