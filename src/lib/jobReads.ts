@@ -519,11 +519,21 @@ export const clockInSiteRead = (jobId: string): CacheRead => ({
 export const inventoryItemsRead = (addrId: string): CacheRead => ({
   key: `inv:items:${addrId}`,
   q: () => supabase.from('address_inventory')
-    .select('id, item_name, category, par_level, unit, room_id')
+    .select('id, item_name, category, par_level, unit, room_id, linen_item_type_id')
     .eq('address_id', addrId)
     .eq('not_supplied', false)
     .order('category', { nullsFirst: false })
     .order('item_name'),
+})
+
+/** The company's linen types and what each set holds (lib/linenSets: the
+ *  pieces shown under a set wherever linen is packed or carried). Its own
+ *  read on purpose: linen_item_types.contents arrives with web migration
+ *  20261207201329_linen_set_contents, and on a database without it this read
+ *  fails alone and no pieces show; the linen lines themselves are unchanged. */
+export const linenTypesRead = (tenantId: string): CacheRead => ({
+  key: `linentypes:${tenantId}`,
+  q: () => supabase.from('linen_item_types').select('id, name, archived_at, contents').eq('tenant_id', tenantId),
 })
 
 export const inventoryLogRead = (jobId: string): CacheRead => ({
@@ -721,9 +731,11 @@ export function prepReads(user: any, cleans: any[], ymd: string) {
     linen: {
       key: `prep:linen:${user.id}:${ymd}`,
       q: () => supabase.from('address_inventory')
-        .select('id, address_id, item_name, par_level, sort_order').in('address_id', addrIds)
+        .select('id, address_id, item_name, par_level, sort_order, linen_item_type_id').in('address_id', addrIds)
         .eq('category', 'Linens').gt('par_level', 0),
     } as CacheRead,
+    // What each set holds, for the pieces under "Linens to bring".
+    types: linenTypesRead(user.tenant_id),
     extras: {
       key: `prep:extras:${user.id}:${ymd}`,
       q: () => supabase.from('turnover_linen_extras')
@@ -787,7 +799,7 @@ export function driverLinenReads(user: any, stops: any[]) {
     linen: {
       key: `driver:linen:${user.id}`,
       q: () => supabase.from('address_inventory')
-        .select('id, address_id, item_name, par_level, sort_order').in('address_id', addrIds)
+        .select('id, address_id, item_name, par_level, sort_order, linen_item_type_id').in('address_id', addrIds)
         .eq('category', 'Linens').gt('par_level', 0),
     } as CacheRead,
     extras: {
@@ -795,6 +807,8 @@ export function driverLinenReads(user: any, stops: any[]) {
       q: () => supabase.from('turnover_linen_extras')
         .select('job_id, inventory_id, extra_qty').in('job_id', jobIds),
     } as CacheRead,
+    // What each set holds, for the pieces under "What's in the bags".
+    types: linenTypesRead(user.tenant_id),
   }
 }
 
@@ -927,6 +941,8 @@ export function jobPackReads(job: any, user: any): PackRead[] {
   if ((!isTask || job.job_type === 'inspection') && addrId) {
     reads.push(inventoryItemsRead(addrId), inventoryLogRead(job.id), inventoryRoomsRead(addrId), linenExtrasRead(job.id),
       openRestockRead(addrId), supplyCountsTenantRead(user.tenant_id), restockTwoChoiceTenantRead(user.tenant_id))
+    // What each linen set holds (lib/linenSets), shown under the set on the Linens list.
+    reads.push(linenTypesRead(user.tenant_id))
   }
   // The stay rating's photo rule (StayRatingCard, lib/stayPhotos): the
   // company's number, so a rating under 5 stars is held to it with no signal.

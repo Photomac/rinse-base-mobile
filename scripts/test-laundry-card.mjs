@@ -58,7 +58,7 @@ check('the hint names bonuses only when the company pays one',
 const reads = read('src/lib/jobReads.ts')
 const inv = reads.slice(reads.indexOf('export const inventoryItemsRead'), reads.indexOf('export const inventoryLogRead'))
 check('the Supplies read still brings category and par_level',
-  has(inv, ".select('id, item_name, category, par_level, unit, room_id')"), true)
+  has(inv, ".select('id, item_name, category, par_level, unit, room_id, linen_item_type_id')"), true)
 check('the day pack keeps it for cleans', has(reads, 'reads.push(inventoryItemsRead(addrId),'), true)
 
 // ── Strings ──────────────────────────────────────────────────────────────────

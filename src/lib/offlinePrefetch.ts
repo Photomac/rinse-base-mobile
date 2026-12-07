@@ -217,7 +217,7 @@ async function runPack(user: any, given: any[] | null, force: boolean): Promise<
     const p = prepReads(user, cleans, d)
     tenantRead = p.tenant
     add(p.addresses); add(p.stays); add(p.restock); add(p.checkFirst)
-    linen.push(p.linen, p.extras)
+    linen.push(p.linen, p.extras, p.types)
   }
   // Linen lines only for a company that turned them on (tenants.crew_prep_linens).
   if (tenantRead) add({ ...tenantRead, then: t => ((t as any)?.crew_prep_linens ? linen : []) })

@@ -146,15 +146,18 @@ function seedServer() {
       { id: 'rq1', address_id: 'A2', room_id: 'pr1', required: true, area_name: 'Kitchen wide', sort_order: 1, created_at: at('2026-09-01T00:00:00Z') },
     ],
     address_inventory: [
-      { id: 'inv-towel', address_id: 'A2', item_name: 'Bath towel', category: 'Linens', par_level: 4, unit: 'each', room_id: null, sort_order: 1, not_supplied: false },
-      { id: 'inv-tp', address_id: 'A2', item_name: 'Toilet paper', category: 'Bathroom', par_level: 6, unit: 'roll', room_id: null, sort_order: 2, not_supplied: false },
+      { id: 'inv-towel', address_id: 'A2', item_name: 'Bath towel', category: 'Linens', par_level: 4, unit: 'each', room_id: null, sort_order: 1, not_supplied: false, linen_item_type_id: null },
+      { id: 'inv-tp', address_id: 'A2', item_name: 'Toilet paper', category: 'Bathroom', par_level: 6, unit: 'roll', room_id: null, sort_order: 2, not_supplied: false, linen_item_type_id: null },
       // Marked "Not at this home" by the office (no dishwasher): never on the crew's list.
-      { id: 'inv-pods', address_id: 'A2', item_name: 'Dishwasher pods', category: 'Kitchen', par_level: 12, unit: 'pods', room_id: null, sort_order: 3, not_supplied: true },
+      { id: 'inv-pods', address_id: 'A2', item_name: 'Dishwasher pods', category: 'Kitchen', par_level: 12, unit: 'pods', room_id: null, sort_order: 3, not_supplied: true, linen_item_type_id: null },
     ],
     job_inventory_log: [
       { id: 'lg1', job_id: 'J-prev', inventory_id: 'inv-tp', item_name: 'Toilet paper', qty_used: 4, qty_remaining: 1, needs_restock: true, restock_level: null, notes: null, incident_id: null, restocked_at: null, client_notified_at: null, created_at: at('2026-10-10T00:00:00Z'), jobs: { address_id: 'A2' }, address_inventory: { address_id: 'A2' } },
     ],
     turnover_linen_extras: [{ job_id: 'J-red', inventory_id: 'inv-towel', extra_qty: 2 }],
+    // The company's linen types, with what a set holds (rinse-base-app
+    // 20261207201329_linen_set_contents): read for the pieces under a set.
+    linen_item_types: [{ id: 'lt-towel', tenant_id: T, name: 'Bath towel', archived_at: null, contents: null }],
     // Check first at Red Rock Casita (rinse-base-app 20261015130534): two lines,
     // one archived, and the plants already ticked on J-red.
     property_check_first_lines: [

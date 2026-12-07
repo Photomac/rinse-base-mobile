@@ -25,7 +25,7 @@
 // The reads are the shared builders in lib/jobReads, the ones the day pack
 // saves (scripts/test-offline-day-pack.mjs checks this file too).
 import { readSoon, type SoonRead } from './dataCache'
-import { inventoryItemsRead, inventoryLogRead, inventoryRoomsRead, linenExtrasRead, openRestockRead, supplyCountsTenantRead, restockTwoChoiceTenantRead } from './jobReads'
+import { inventoryItemsRead, inventoryLogRead, inventoryRoomsRead, linenExtrasRead, openRestockRead, supplyCountsTenantRead, restockTwoChoiceTenantRead, linenTypesRead } from './jobReads'
 import { openFlagsByItem, crewCountsFrom, twoChoiceFrom, type ItemFlag } from './restockView'
 import { overlayPending } from './outbox'
 import { readLogRows, type InventoryLine, type LogRowRead, type SavedLogRow } from './inventoryLogSave'
@@ -53,11 +53,14 @@ export interface SuppliesView {
   twoChoice: boolean
   /** Showing the phone's saved copy, not live data. */
   offline: boolean
+  /** The company's linen types, for what each set holds (lib/linenSets).
+   *  [] when the read failed (a database without the pieces). */
+  linenTypes: any[]
 }
 
 const list = (x: any): any[] => (Array.isArray(x) ? x : [])
 
-async function viewOf(job: any, [inv, log, rooms, extras, open, counts, two]: { data: any; error?: any; fromCache: boolean }[]): Promise<SuppliesView> {
+async function viewOf(job: any, [inv, log, rooms, extras, open, counts, two, types]: { data: any; error?: any; fromCache: boolean }[]): Promise<SuppliesView> {
   // A save still waiting in the outbox shows as saved, not as the old rows.
   const logRows = await overlayPending('job_inventory_log', list(log.data), v => v.job_id === job.id)
   const { lines, saved } = readLogRows(logRows as LogRowRead[])
@@ -70,6 +73,7 @@ async function viewOf(job: any, [inv, log, rooms, extras, open, counts, two]: { 
     crewCounts: crewCountsFrom(counts.data, counts.error),
     twoChoice: twoChoiceFrom(two?.data, two?.error),
     offline: inv.fromCache || log.fromCache,
+    linenTypes: types?.error ? [] : list(types?.data),
   }
 }
 
@@ -101,6 +105,8 @@ export async function readSupplies(job: any, addrId: string, wait: number, tenan
     readSoon(supplyCountsTenantRead(tenantId), wait),
     // The company's two-choice restock switch (lib/restockView twoChoiceFrom), on its own read.
     readSoon(restockTwoChoiceTenantRead(tenantId), wait),
+    // The company's linen types: what each set holds, shown under the set.
+    readSoon(linenTypesRead(tenantId), wait),
   ])
   const first = await viewOf(job, reads)
   const fresh = reads.some(r => r.late)

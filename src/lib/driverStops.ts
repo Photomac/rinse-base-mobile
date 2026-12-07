@@ -5,11 +5,12 @@
 // Pull Sheet's and PrepCard's: the property's Linens par plus this clean's
 // extra, floored at 0. scripts/test-driver-stops.mjs drives these.
 
-export type LinenRow = { id: string; address_id: string; item_name: string; par_level: number | null; sort_order?: number | null }
+export type LinenRow = { id: string; address_id: string; item_name: string; par_level: number | null; sort_order?: number | null; linen_item_type_id?: string | null }
 export type ExtraRow = { job_id: string; inventory_id: string; extra_qty: number | null }
 
-/** What to bring to one clean, in the property's linen order. */
-export function linenFor(stop: { id: string; client_addresses?: { id?: string } | null }, linen: LinenRow[], extras: ExtraRow[]): { name: string; qty: number }[] {
+/** What to bring to one clean, in the property's linen order. Each line
+ *  keeps its linen type, so the card can show what a set holds (lib/linenSets). */
+export function linenFor(stop: { id: string; client_addresses?: { id?: string } | null }, linen: LinenRow[], extras: ExtraRow[]): { name: string; qty: number; linen_item_type_id?: string | null }[] {
   const addrId = stop.client_addresses?.id
   if (!addrId) return []
   const extra: Record<string, number> = {}
@@ -17,7 +18,7 @@ export function linenFor(stop: { id: string; client_addresses?: { id?: string } 
   return linen
     .filter(l => l.address_id === addrId)
     .sort((a, b) => ((a.sort_order ?? 9999) - (b.sort_order ?? 9999)) || a.item_name.localeCompare(b.item_name))
-    .map(l => ({ name: l.item_name, qty: Math.max(0, (l.par_level || 0) + (extra[l.id] || 0)) }))
+    .map(l => ({ name: l.item_name, qty: Math.max(0, (l.par_level || 0) + (extra[l.id] || 0)), linen_item_type_id: l.linen_item_type_id ?? undefined }))
     .filter(l => l.qty > 0)
 }
 
