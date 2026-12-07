@@ -42,13 +42,15 @@ import { cachedRead } from '../lib/dataCache'
 import { prepJobs, prepReads } from '../lib/jobReads'
 import { pickNextArrival, fmtWallTime, type ArrivalRow } from '../lib/nextArrival'
 import { linesByProperty } from '../lib/checkFirst'
+import { setPartsLookup, partNames, type LinenTypeRow } from '../lib/linenSets'
 import { todayKey, zoneTag } from '../lib/timezone'
 import { GOLD, GOLD_MUTED, SLATE, BORDER, TEXT, TEXT_MUTED } from '../lib/theme'
 
 type Prop = { job: any; name: string }
 type Section = {
   key: string; icon: string; title: string; sub?: string
-  lines: { text: string; job?: any }[]
+  // detail: a smaller line under the text (what a linen set holds).
+  lines: { text: string; job?: any; detail?: string }[]
 }
 
 export function PrepCard({ user, jobs, onJobPress }: { user: any; jobs: any[]; onJobPress: (job: any) => void }) {
@@ -118,30 +120,36 @@ export function PrepCard({ user, jobs, onJobPress }: { user: any; jobs: any[]; o
 
       // 🧺 Linens
       if (tenant.crew_prep_linens) {
-        const [{ data: linen }, { data: extras }] = await Promise.all([
+        const [{ data: linen }, { data: extras }, ty] = await Promise.all([
           cachedRead(reads.linen), cachedRead(reads.extras),
+          // What each set holds; fails alone (a database without the pieces).
+          cachedRead(reads.types).catch(() => ({ data: null, error: true })),
         ])
+        const types = (ty as any).error ? [] : (((ty as any).data as LinenTypeRow[]) ?? [])
         const invById: Record<string, any> = {}
         ;(linen ?? []).forEach((l: any) => { invById[l.id] = l })
         const extraFor: Record<string, number> = {}  // `${jobId}:${inventoryId}`
         ;(extras ?? []).forEach((x: any) => { extraFor[`${x.job_id}:${x.inventory_id}`] = x.extra_qty || 0 })
-        const totals: Record<string, { qty: number; order: number }> = {}
+        // type: the first line's linen type, for its pieces (lines of one name are one type).
+        const totals: Record<string, { qty: number; order: number; type: string | null }> = {}
         let cleansWithLinen = 0
         for (const p of props) {
           const rows = (linen ?? []).filter((l: any) => l.address_id === p.job.client_addresses?.id)
           if (rows.length) cleansWithLinen++
           for (const l of rows) {
             const qty = Math.max(0, (l.par_level || 0) + (extraFor[`${p.job.id}:${l.id}`] || 0))
-            const cur = totals[l.item_name] ||= { qty: 0, order: l.sort_order ?? 9999 }
+            const cur = totals[l.item_name] ||= { qty: 0, order: l.sort_order ?? 9999, type: l.linen_item_type_id ?? null }
             cur.qty += qty
             cur.order = Math.min(cur.order, l.sort_order ?? 9999)
           }
         }
-        // Custom linen names (owner-typed) → crew language; seeded ones resolve locally.
-        const lx = await mtx(Object.keys(totals))
+        // Custom linen names (owner-typed) and set pieces → crew language; seeded ones resolve locally.
+        const lx = await mtx([...Object.keys(totals), ...partNames(types)])
+        // What a set holds, counted out for the day: "4 × King fitted sheet · …".
+        const setParts = setPartsLookup(types, lx)
         const lines = Object.entries(totals).filter(([, v]) => v.qty > 0)
           .sort((a, b) => (a[1].order - b[1].order) || a[0].localeCompare(b[0]))
-          .map(([name, v]) => ({ text: `${v.qty} × ${lx(name)}` }))
+          .map(([name, v]) => ({ text: `${v.qty} × ${lx(name)}`, detail: setParts({ item_name: name, linen_item_type_id: v.type }, v.qty) || undefined }))
         // Owner-typed and almost never a bare color in practice ("Blue laundry
         // bags", "Labelled bag - GP6"): translate the phrase; only wrap a bare
         // color in the "{color} bags" template.
@@ -251,6 +259,7 @@ export function PrepCard({ user, jobs, onJobPress }: { user: any; jobs: any[]; o
             {!isDone && s.lines.map((l, i) => (
               <TouchableOpacity key={i} disabled={!l.job} onPress={() => l.job && onJobPress(l.job)} activeOpacity={0.6}>
                 <Text style={[styles.line, l.job && styles.lineLink]}>{l.text}{l.job ? '  ›' : ''}</Text>
+                {!!l.detail && <Text style={styles.detail}>{l.detail}</Text>}
               </TouchableOpacity>
             ))}
           </View>
@@ -276,5 +285,6 @@ const styles = StyleSheet.create({
   strike: { textDecorationLine: 'line-through' },
   sub: { fontSize: 12, color: TEXT_MUTED, marginTop: 2 },
   line: { fontSize: 13, color: TEXT, marginLeft: 32, marginTop: 6 },
+  detail: { fontSize: 12, color: TEXT_MUTED, marginLeft: 44, marginTop: 1 },
   lineLink: { color: SLATE },
 })
