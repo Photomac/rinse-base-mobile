@@ -17,7 +17,11 @@
 // clean's own row stays readable for board cleans is open for stage 2). The
 // RPC hands each person what a card shows and
 // nothing else: no client, no codes, no notes (a task's card shows its
-// service name: notes can hold codes). For crew it lists the cleans they
+// service name: notes can hold codes). The one exception is board_note, a
+// line the office writes FOR the board, e.g. "Christmas Eve: time and a
+// half" (True Shine 12/08; rinse-base-app 20261208200000_job_board_note):
+// crew see it before they claim. Before that migration the RPC has no such
+// column, and the card shows no note. For crew it lists the cleans they
 // could claim now (open to everyone, or first pick for them) plus the board
 // cleans they already claimed; for the office every board clean. It has no
 // date horizon, like claim_open_job (rinse-base-app 20261114195620): a clean
@@ -47,6 +51,9 @@ export interface BoardRpcRow {
   open_to_all_at: string | null
   offered_to_me: boolean
   claimed_by_me_at: string | null
+  /** The office's line for the card (jobs.board_note). Absent from servers
+   *  before rinse-base-app 20261208200000. */
+  board_note?: string | null
 }
 
 /** A board card's row: the RPC's answer in the shape the screens' helpers
@@ -69,6 +76,8 @@ export interface BoardRow {
   open_to_all_at: string | null
   offered_to_me: boolean
   claimed_by_me_at: string | null
+  /** The office's note on the card, shown to crew before they claim; null for none. */
+  board_note: string | null
 }
 
 /** open_board_jobs()'s rows as card rows. Anything that isn't one (a copy
@@ -91,7 +100,16 @@ export function boardRows(data: unknown): BoardRow[] {
     open_to_all_at: r.open_to_all_at ?? null,
     offered_to_me: !!r.offered_to_me,
     claimed_by_me_at: r.claimed_by_me_at ?? null,
+    board_note: boardNoteOf(r.board_note),
   }))
+}
+
+/** The office's board note as one line, or null when there is none (an older
+ *  server that doesn't send it, or a blank one). */
+export function boardNoteOf(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const one = raw.replace(/\s+/g, ' ').trim()
+  return one ? one : null
 }
 
 /** Still claimable: pending or scheduled, in the future, and with a spot left
