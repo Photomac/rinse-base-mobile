@@ -19,7 +19,7 @@
 // nothing else: no client, no codes, no notes (a task's card shows its
 // service name: notes can hold codes). The one exception is board_note, a
 // line the office writes FOR the board, e.g. "Christmas Eve: time and a
-// half" (True Shine 12/08; rinse-base-app 20261208200000_job_board_note):
+// half" (True Shine 12/08; rinse-base-app 20261208183806_job_board_note):
 // crew see it before they claim. Before that migration the RPC has no such
 // column, and the card shows no note. For crew it lists the cleans they
 // could claim now (open to everyone, or first pick for them) plus the board
@@ -52,7 +52,7 @@ export interface BoardRpcRow {
   offered_to_me: boolean
   claimed_by_me_at: string | null
   /** The office's line for the card (jobs.board_note). Absent from servers
-   *  before rinse-base-app 20261208200000. */
+   *  before rinse-base-app 20261208183806. */
   board_note?: string | null
 }
 

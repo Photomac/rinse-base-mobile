@@ -11,7 +11,7 @@
 //     its city and clock, the service, the calendar mark, the spots; and
 //     nothing else (no client, no lockbox, no notes); a copy saved by an
 //     older app (jobs rows) reads as nothing rather than as broken cards;
-//   • the office's board note (board_note, rinse-base-app 20261208200000,
+//   • the office's board note (board_note, rinse-base-app 20261208183806,
 //     True Shine 12/08 "time and a half") rides on the card as one line, and
 //     a server without the column, or a blank note, shows none; the screen
 //     shows it on the open card and on "yours";
@@ -63,7 +63,7 @@ check('a copy saved by an older app (jobs rows): nothing, not broken cards',
   boardRows([{ id: 'j1', status: 'scheduled', scheduled_start: '2026-12-22T17:00:00Z', job_assignments: [] }]), [])
 check('the office\'s board note rides on the card, as one line',
   boardRows([rpc(2834, '2026-12-24T17:00:00Z', { board_note: '  Christmas Eve:\n time and a half ' })])[0].board_note, 'Christmas Eve: time and a half')
-check('a server without board_note (before 20261208200000): no note, the card still reads', [card.board_note, card.id], [null, 'job-381'])
+check('a server without board_note (before 20261208183806): no note, the card still reads', [card.board_note, card.id], [null, 'job-381'])
 check('a blank or non-text note: none',
   [boardRows([rpc(1, '2026-12-22T17:00:00Z', { board_note: '   ' })])[0].board_note, boardRows([rpc(1, '2026-12-22T17:00:00Z', { board_note: 7 })])[0].board_note], [null, null])
 check('no rows, or a failed read: nothing', [boardRows(null), boardRows(undefined), boardRows({ message: 'x' })], [[], [], []])
