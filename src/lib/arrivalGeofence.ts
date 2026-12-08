@@ -16,7 +16,7 @@ import * as Notifications from 'expo-notifications'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { supabase, readStoredSession } from './supabase'
 import { fmtTimeAt, setCurrentTz, setMultiMarket } from './timezone'
-import { uuid4 } from './outbox'
+import { uuid4, overlayPending } from './outbox'
 import { savePunch } from './timeTracker'
 import { myUsersRowFilter, pickMyUsersRow } from './myUsersRow'
 import { getBackgroundLocationStatus } from './permissions'
@@ -25,6 +25,7 @@ import { siteVisitsOn, officeLocation, companyPlaces, markSiteFences, siteFenceK
 import { SITE_FENCE_STATUSES, OFFICE_FENCE, MAX_SITE_HOMES, placeFence } from './siteVisitRules'
 import { effectiveTimeMode } from './dayClock'
 import { accuracyMOf, type Stamp } from './punchStamp'
+import { arrivalCall, type OtherCleanTime, type StartableClean } from './arrivalRules'
 
 const ARRIVAL_TASK = 'arrival-geofence-task'
 const RADIUS_M = 150
@@ -271,13 +272,31 @@ TaskManager.defineTask(ARRIVAL_TASK, async ({ data, error }: any) => {
       .eq('job_id', jobId).eq('user_id', user.id).is('clocked_out_at', null).limit(1)
     if ((openEntry?.length ?? 0) > 0) return
 
+    // Several units of one building on one map pin: one arrival crosses every
+    // unit's fence at once (Busy Bees, Taber Hill, 2026-12-07). Quiet here
+    // (lib/arrivalRules) when the person is on the clock at another unit, or
+    // another unit is theirs first and its fence asks: one prompt for the
+    // building, not one per unit. The arrival is kept (an earlier one stays):
+    // a Clock in here starts from it, but never inside the other unit's time
+    // (clockInAs, and the server's trigger trg_zx_backdate_after_last_clean).
+    // Not marked as prompted, so the next crossing, once that unit is done,
+    // asks afresh.
+    const addr = (job as any).client_addresses
+    const centre = { lat: Number(addr.lat), lng: Number(addr.lng) }
+    const [runningElsewhere, startable] = await Promise.all([runningOnOtherCleans(user.id, jobId), startableToday(user.id)])
+    if (arrivalCall({ jobId, centre, runningElsewhere, startable, autoAllowed: false, now: Date.now() }) === 'quiet') {
+      if (!(await getPendingArrival(jobId))) {
+        await AsyncStorage.setItem(ARRIVAL_KEY(jobId), JSON.stringify({ at: new Date().toISOString() }))
+      }
+      return
+    }
+
     // Record the arrival FIRST — even if the notification is missed, the next
     // manual clock-in on this job backdates to this instant.
     const arrival: PendingArrival = { at: new Date().toISOString() }
     await AsyncStorage.setItem(ARRIVAL_KEY(jobId), JSON.stringify(arrival))
     await AsyncStorage.setItem(PROMPTED_KEY(jobId), String(Date.now()))
 
-    const addr = (job as any).client_addresses
     const property = addr?.nickname || addr?.street || tStatic('arrival_generic_property')
 
     // ── PHASE 2: tenant opt-in AUTO punch ──
@@ -307,10 +326,15 @@ TaskManager.defineTask(ARRIVAL_TASK, async ({ data, error }: any) => {
         : { data: null }
       const daily = effectiveTimeMode((mine as any)?.time_tracking_mode, tenant?.time_tracking_mode) === 'daily'
       if (tenant?.auto_clock_in && !daily && windowOpen) {
-        const fix = await Promise.race([
+        // Only when it's plain which clean they've come to: not while a clock
+        // runs at another clean, nor when another of their cleans in this
+        // building is due too (lib/arrivalRules). Otherwise no fix is taken,
+        // and the prompt asks.
+        const plain = arrivalCall({ jobId, centre, runningElsewhere, startable, autoAllowed: true, now: Date.now() }) === 'auto'
+        const fix = plain ? await Promise.race([
           Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
           new Promise<null>(resolve => setTimeout(() => resolve(null), 8000)),
-        ]) as Location.LocationObject | null
+        ]) as Location.LocationObject | null : null
         const regionLat = (region as any).latitude
         const regionLng = (region as any).longitude
         const dist = fix && regionLat != null
@@ -343,6 +367,8 @@ TaskManager.defineTask(ARRIVAL_TASK, async ({ data, error }: any) => {
             await clearPendingArrival(jobId)
             return
           }
+          // Any other refusal prompts instead, among them 23P01: a clock of
+          // theirs runs at another clean (trg_zx_backdate_after_last_clean).
           if (!insErr && entry) {
             await clearPendingArrival(jobId) // consumed — a manual punch must not double-enter
             // Into the phone's saved copy of the clean's clock too: opened at
@@ -385,6 +411,66 @@ TaskManager.defineTask(ARRIVAL_TASK, async ({ data, error }: any) => {
   } catch { /* headless best-effort */ }
   finally { inFlight.delete(jobId) }
 })
+
+// The person's running clocks on other cleans, each with its property's pin
+// (null when the clean can't be read). null when the read itself fails.
+async function runningOnOtherCleans(userId: string, jobId: string): Promise<Array<{ job_id: string; place: any }> | null> {
+  try {
+    const { data, error } = await supabase.from('job_time_entries')
+      .select('job_id, entry_type, jobs!job_time_entries_job_id_fkey(client_addresses!jobs_address_id_fkey(lat, lng, geocode_precision))')
+      .eq('user_id', userId).is('clocked_out_at', null).not('job_id', 'is', null).neq('job_id', jobId)
+      .limit(20)
+    if (error || !Array.isArray(data)) return null
+    return data
+      .filter((e: any) => (e.entry_type ?? 'work') === 'work')
+      .map((e: any) => ({ job_id: e.job_id, place: e.jobs?.client_addresses ?? null }))
+  } catch { return null }
+}
+
+// The person's cleans today not started yet, with their pins (the same rows
+// the fences were set from). null when the day can't be read: Auto clock-in
+// then prompts instead.
+async function startableToday(userId: string): Promise<StartableClean[] | null> {
+  try {
+    const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0)
+    const dayEnd = new Date(); dayEnd.setHours(23, 59, 59, 999)
+    const { data, error } = await supabase
+      .from('jobs')
+      .select('id, scheduled_start, job_assignments!inner(user_id), client_addresses!jobs_address_id_fkey(nickname, street, lat, lng, geocode_precision)')
+      .eq('job_assignments.user_id', userId)
+      .in('status', ['pending_approval', 'scheduled', 'en_route'])
+      .gte('scheduled_start', dayStart.toISOString())
+      .lte('scheduled_start', dayEnd.toISOString())
+    if (error || !Array.isArray(data)) return null
+    return data.map((j: any) => ({
+      id: j.id, scheduled_start: j.scheduled_start,
+      name: j.client_addresses?.nickname || j.client_addresses?.street || null,
+      place: j.client_addresses ?? null,
+    }))
+  } catch { return null }
+}
+
+// The person's own time on other cleans that could overlap a clock-in
+// starting at `since` (lib/arrivalRules backdateFloor): running, or stopped
+// after it. Waits at most waitMs for the server; what this phone still has
+// queued (a clock-out on a weak signal) counts too. Nothing readable = []:
+// the server's trigger holds the same line whatever the phone sends.
+export async function ownTimeOnOtherCleans(userId: string, jobId: string, since: Date, waitMs = 2500): Promise<OtherCleanTime[]> {
+  let rows: any[] = []
+  let timer: any
+  try {
+    const read = supabase.from('job_time_entries')
+      .select('id, job_id, user_id, entry_type, clocked_in_at, clocked_out_at')
+      .eq('user_id', userId).not('job_id', 'is', null).neq('job_id', jobId)
+      .or(`clocked_out_at.is.null,clocked_out_at.gt."${since.toISOString()}"`)
+      .limit(50)
+    const got: any = await Promise.race([read, new Promise(resolve => { timer = setTimeout(() => resolve(null), waitMs) })])
+    if (got && !got.error && Array.isArray(got.data)) rows = got.data
+  } catch { /* nothing read */ } finally { clearTimeout(timer) }
+  try {
+    return await overlayPending('job_time_entries', rows, v => v.user_id === userId && !!v.job_id && v.job_id !== jobId)
+  } catch { return rows }
+}
 
 // Best-effort quick GPS fix for stamping a crew member's own punches (manual,
 // and after the arrival prompt: lib/punchStamp) — must never block or fail the
