@@ -11,6 +11,10 @@
 //     its city and clock, the service, the calendar mark, the spots; and
 //     nothing else (no client, no lockbox, no notes); a copy saved by an
 //     older app (jobs rows) reads as nothing rather than as broken cards;
+//   • the office's board note (board_note, rinse-base-app 20261208183806,
+//     True Shine 12/08 "time and a half") rides on the card as one line, and
+//     a server without the column, or a blank note, shows none; the screen
+//     shows it on the open card and on "yours";
 //   • Arise Properties' board as it stood on 2026-10-19 (8 open cleans under
 //     a badge of 8): all 8 on the list, and the badge counts 8;
 //   • a staffed clean with no spot left (1/1) is off the list but stays under
@@ -57,6 +61,11 @@ check('a card row: no client, no code, no notes', ['clients', 'lockbox_code', 'i
 check('a hand-made clean: no calendar mark', !!boardRows([rpc(1, '2026-12-22T17:00:00Z', { calendar_made: false })])[0].reservation_id, false)
 check('a copy saved by an older app (jobs rows): nothing, not broken cards',
   boardRows([{ id: 'j1', status: 'scheduled', scheduled_start: '2026-12-22T17:00:00Z', job_assignments: [] }]), [])
+check('the office\'s board note rides on the card, as one line',
+  boardRows([rpc(2834, '2026-12-24T17:00:00Z', { board_note: '  Christmas Eve:\n time and a half ' })])[0].board_note, 'Christmas Eve: time and a half')
+check('a server without board_note (before 20261208183806): no note, the card still reads', [card.board_note, card.id], [null, 'job-381'])
+check('a blank or non-text note: none',
+  [boardRows([rpc(1, '2026-12-22T17:00:00Z', { board_note: '   ' })])[0].board_note, boardRows([rpc(1, '2026-12-22T17:00:00Z', { board_note: 7 })])[0].board_note], [null, null])
 check('no rows, or a failed read: nothing', [boardRows(null), boardRows(undefined), boardRows({ message: 'x' })], [[], [], []])
 
 // Arise, 2026-10-19: the 8 unclaimed board cleans, plus the ones Dakota claimed.
@@ -101,6 +110,10 @@ check('badge reads no jobs table', /from\('jobs'\)/.test(badge), false)
 check('list reads open_board_jobs(), saved per person', /cachedQuery\(`openjobs2:\$\{user\.id\}`, supabase\.rpc\('open_board_jobs', \{\}, \{ get: true \}\)\)/.test(screen), true)
 check('list filters through boardJobsFor() and lists claims through claimedByMe()', [/setJobs\(boardJobsFor\(rows/.test(screen), /setMine\(claimedByMe\(rows\)\)/.test(screen)], [true, true])
 check('list reads no jobs table and shows no client name', [/from\('jobs'\)/.test(screen), /clients/.test(screen.replace(/^\s*\/\/.*$/gm, ''))], [false, false])
+check('the board note shows on the open card (before Claim) and on "yours"', [
+  (screen.match(/<Text style=\{styles\.boardNoteText\}>💬 \{job\.board_note\}<\/Text>/g) ?? []).length,
+  screen.indexOf('styles.boardNote}') > -1 && screen.indexOf('styles.boardNote}') < screen.indexOf('styles.claimBtn,'),
+], [2, true])
 check('the old saved copy (with codes) is dropped', screen.includes("pruneDataCache(k => k.startsWith('openjobs:'))"), true)
 check('a card opens its clean in full through scheduleJobById()', [/await scheduleJobById\(user, job\.id\)/.test(screen), /onJobPress\(job\)/.test(screen)], [true, false])
 

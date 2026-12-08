@@ -10,7 +10,8 @@
 // list leaves out. It hands each card what it shows and nothing else: the
 // place's nickname or street, its city and clock, the time, the service and
 // the spots. No client, no door code, no notes, for cleans nobody has
-// claimed. A clean this person opens is read in full by its id once it is
+// claimed, except the office's note FOR the board (board_note, e.g. "Christmas
+// Eve: time and a half"), which is there so crew see it before they claim. A clean this person opens is read in full by its id once it is
 // theirs (scheduleJobById), the way a push tap opens one.
 //
 // WRITES: only through the claim_open_job RPC. Crew have no INSERT on
@@ -171,6 +172,7 @@ export function OpenJobsScreen({ user, onJobPress }: { user: any; onJobPress: (j
                       {job.job_number ? <Text style={{ fontWeight: '400', opacity: 0.55 }}>  #{job.job_number}</Text> : null}{isCalendarMade(job) ? <Text>  📅</Text> : null}
                     </Text>
                     <Text style={styles.jobMeta}>{fmtDate(job.scheduled_start, localeFor(lang), { weekday: 'short', month: 'short', day: 'numeric' })} · {fmtTimeAt(job.scheduled_start, job.client_addresses, localeFor(lang), boardDays)}</Text>
+                    {job.board_note ? <Text style={styles.boardNoteText}>💬 {job.board_note}</Text> : null}
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.releaseBtn, (offline || busy === job.id) && { opacity: 0.5 }]}
@@ -223,6 +225,11 @@ export function OpenJobsScreen({ user, onJobPress }: { user: any; onJobPress: (j
                     {fmtTimeAt(job.scheduled_start, job.client_addresses, localeFor(lang), boardDays)} · {ti(t('open_jobs_hours'), { h: String(hrs) })}
                     {addr?.city ? ` · ${addr.city}` : ''}
                   </Text>
+                  {job.board_note ? (
+                    <View style={styles.boardNote}>
+                      <Text style={styles.boardNoteText}>💬 {job.board_note}</Text>
+                    </View>
+                  ) : null}
                   <View style={styles.badges}>
                     {job.is_turnover ? <Text style={[styles.badge, styles.badgeTurnover]}>🏠 {t('turnover')}</Text> : null}
                     {job.service_types?.name ? <Text style={[styles.badge, styles.badgeService]}>{job.service_types.name}</Text> : null}
@@ -272,6 +279,9 @@ const styles = StyleSheet.create({
   dateMon: { fontSize: 10, fontWeight: '600', color: '#92400E', textTransform: 'uppercase' },
   jobTitle: { fontSize: 15, fontWeight: '700', color: '#0F172A' },
   jobMeta: { fontSize: 12, color: '#64748B', marginTop: 3 },
+  // The office's note on the card: before the claim button, where it is read.
+  boardNote: { marginTop: 8, backgroundColor: '#FFFBEB', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, borderWidth: 1, borderColor: '#FCD34D' },
+  boardNoteText: { fontSize: 13, fontWeight: '700', color: '#92400E', marginTop: 2 },
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
   badge: { fontSize: 10, fontWeight: '700', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, overflow: 'hidden' },
   badgeTurnover: { backgroundColor: '#FEE2E2', color: '#991B1B' },
