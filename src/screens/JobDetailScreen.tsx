@@ -47,7 +47,8 @@ import { SLATE_DARK, GOLD, TEXT_MUTED } from '../lib/theme'
 import { currencySymbol } from '../lib/money'
 import { startLocationTracking, maybeStopLocationTracking } from '../lib/locationTracker'
 import { linkAnswering } from '../lib/netFetch'
-import { getPendingArrival, clearPendingArrival, quickGpsStamp } from '../lib/arrivalGeofence'
+import { getPendingArrival, clearPendingArrival, quickGpsStamp, ownTimeOnOtherCleans } from '../lib/arrivalGeofence'
+import { backdateFloor } from '../lib/arrivalRules'
 import { punchStamp } from '../lib/punchStamp'
 import { clockInFields, fmtClockInDistance, notCheckedRole, type ClockInDecision } from '../lib/clockInGate'
 import { checkClockIn, clockInRule, clockInSite, recordRefusal } from '../lib/clockInLocation'
@@ -1453,11 +1454,22 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
       clockedInAt = arrivedAt > floor ? arrivedAt : floor
       if (clockedInAt > new Date()) clockedInAt = new Date() // never in the future
     }
+    // Nor inside their own time on another clean (lib/arrivalRules): units of
+    // one building share a pin, so one arrival is every unit's, and the next
+    // unit's backdate reached back over the one just finished (Busy Bees,
+    // 2026-12-07). Read alongside the fix below, at most 2.5 s; the server's
+    // trigger holds the same line if this can't tell.
+    const otherTime = arrival ? ownTimeOnOtherCleans(user.id, job.id, clockedInAt) : null
     // Where: a fix the phone takes at this tap, arrival or not (lib/punchStamp).
     // The check's fix when it got one, so no second wait; it doesn't ask the
     // phone at a property with no pin, and those punches still get their stamp.
     // Never blocks or fails the punch: no fix = no stamp.
     const stamp = await punchStamp({ proxy, gate, fix: () => quickGpsStamp() })
+    let afterOtherClean = false
+    if (otherTime) {
+      const lifted = backdateFloor(clockedInAt, await otherTime, job.id, new Date())
+      if (lifted.lifted) { clockedInAt = lifted.at; afterOtherClean = true }
+    }
 
     // Create time entry — this row IS the crew member's pay. The id is minted
     // client-side so the write is an idempotent upsert: offline it queues in
@@ -1501,7 +1513,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
       // Tell them the backdate happened — the timer starting "in the past"
       // without explanation reads as a bug.
       if (Date.now() - clockedInAt.getTime() > 90_000) {
-        Alert.alert('📍', ti(t('clocked_in_from_arrival'), {
+        Alert.alert('📍', ti(t(afterOtherClean ? 'clocked_in_after_other_clean' : 'clocked_in_from_arrival'), {
           time: fmtTimeAt(clockedInAt, job?.client_addresses, locale),
         }))
       }
@@ -1861,9 +1873,11 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
     // elapsedMinutes is the sum of CLOSED entries once the timer stops, so it
     // stays accurate for a stranded or paused clean; only shown when there is
     // actually time on the clock.
+    // Which clean, by name: units of one building can look alike on a phone,
+    // and Complete stops that clean's clock (Busy Bees, 2026-12-07).
     Alert.alert(
       t('complete_job_confirm'),
-      elapsedMinutes > 0 ? `${t('total_time')}: ${fmtDuration(elapsedMinutes)}` : '',
+      [propLabel, elapsedMinutes > 0 ? `${t('total_time')}: ${fmtDuration(elapsedMinutes)}` : ''].filter(Boolean).join('\n'),
       [
         { text: t('cancel'), style: 'cancel' },
         { text: t('complete_job'), onPress: completeJob }
@@ -3193,7 +3207,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
                   // An inspection is closed by filing its result — go straight
                   // to the form rather than stacking a confirm on top of it.
                   if (isInspection) { setShowInspection(true); return }
-                  Alert.alert(t('complete_job_confirm'), '', [
+                  Alert.alert(t('complete_job_confirm'), propLabel || '', [
                     { text: t('cancel'), style: 'cancel' },
                     { text: t('complete_job'), onPress: completeJob },
                   ])
