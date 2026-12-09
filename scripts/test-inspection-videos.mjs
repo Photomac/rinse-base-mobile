@@ -18,7 +18,9 @@
 //     company's shared settings request, which a missing column would send
 //     back to one request per setting on every clean), saved with the day for
 //     an inspection only;
-//   • the 🎥 chip: a clean as before; an inspection only with both switches on;
+//   • the 🎥 chip: a clean as before; an inspection only with both switches on
+//     and not yet filed or held (except for the office: a filed inspection's
+//     videos reach the owner at once, so a later clip would go unreviewed);
 //     never a task, a laundry run or a departure check; never read-only;
 //   • a 'before' video on an inspection is never a clean's Arrival: the
 //     recorder makes no arrival guess and shows no late-arrival note there,
@@ -27,11 +29,21 @@
 //   • the strings in English, Spanish and Portuguese.
 //
 // Usage: node scripts/test-inspection-videos.mjs
-import { readFileSync } from 'node:fs'
+import { readFileSync, existsSync } from 'node:fs'
 import { join, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { registerHooks } from 'node:module'
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..')
+// inspectionVideos imports './jobScope' the way Metro wants it; Node needs the file.
+registerHooks({
+  resolve(spec, ctx, next) {
+    if (spec === './jobScope' && ctx.parentURL?.includes('/src/lib/')) {
+      return next(pathToFileURL(join(repo, 'src/lib/jobScope.ts')).href, ctx)
+    }
+    return next(spec, ctx)
+  },
+})
 let pass = 0, fail = 0
 function check(name, got, want) {
   const ok = JSON.stringify(got) === JSON.stringify(want)
@@ -54,6 +66,29 @@ check('a database without the column (42703), any error, or no answer at all is 
    I.inspectionVideosOn({ data: { inspection_videos_to_owner: true }, error: { message: 'x' } }),
    I.inspectionVideosOn(null), I.inspectionVideosOn(undefined), I.inspectionVideosOn({ data: { inspection_videos_to_owner: 'true' } })],
   [false, false, false, false, false])
+
+// ── filed or held: done for the inspector ───────────────────────────────────
+// Filing (completed_at) and holding (held_at) both complete the visit on the
+// server, and the app marks it completed on screen when the form files or
+// holds it: the visit's status is the answer.
+const visit = (status, job_type = 'inspection') => ({ status, job_type })
+check('a filed or held inspection (its visit completed) is done for the inspector and the crew',
+  ['inspector', 'cleaner', 'lead_cleaner', 'trainee', null].map(r => I.inspectionFiledReadOnly(r, visit('completed'))), [true, true, true, true, true])
+check('…an unfiled one is not (booked, on the way, under way)',
+  ['scheduled', 'en_route', 'in_progress', 'pending_approval'].map(s => I.inspectionFiledReadOnly('inspector', visit(s))), [false, false, false, false])
+check('…never for the office, who still change a filed inspection',
+  ['owner', 'admin', 'manager', 'dispatcher'].map(r => I.inspectionFiledReadOnly(r, visit('completed'))), [false, false, false, false])
+check('…inspections only (a finished clean has its own rule), and no job is nothing',
+  [I.inspectionFiledReadOnly('cleaner', visit('completed', 'clean')), I.inspectionFiledReadOnly('cleaner', visit('completed', 'task')), I.inspectionFiledReadOnly('cleaner', null)],
+  [false, false, false])
+const web = process.env.RINSEBASE_WEB_REPO
+const holdMig = web && join(web, 'supabase/migrations/20261111113625_inspection_held_until_clean_done.sql')
+if (holdMig && existsSync(holdMig)) {
+  const mig = readFileSync(holdMig, 'utf8')
+  const fn = mig.slice(mig.indexOf('create or replace function public.fn_held_inspection_follows_clean()'))
+  check('the web: a hold completes the inspector\'s visit, as filing does',
+    /update public\.jobs v\s+set status = 'completed',[\s\S]{0,200}and v\.job_type = 'inspection'/.test(fn), true)
+}
 
 // ── the recorder's kinds ────────────────────────────────────────────────────
 check('an inspection opens on Walk-through (stored as after)', I.INSPECTION_DEFAULT_TYPE, 'after')
@@ -84,7 +119,10 @@ const detail = read('src/screens/JobDetailScreen.tsx')
 check('off until its read says on', has(detail, 'const [inspectionVideosSwitch, setInspectionVideosSwitch] = useState(false)'), true)
 check('read on open, only on an inspection',
   has(detail, 'if (isInspection) {\n      cachedRead(inspectionVideosTenantRead(user.tenant_id))\n        .then(r => setInspectionVideosSwitch(inspectionVideosOn(r)))\n        .catch(() => {})\n    }'), true)
-check('…an inspection with the switch on', has(detail, 'const inspectionVideos = isInspection && inspectionVideosSwitch'), true)
+check('…an inspection with the switch on, until it is filed or held (the office keeps it)',
+  has(detail, 'const inspectionVideos = isInspection && inspectionVideosSwitch && !inspectionFiledReadOnly(user.role, job)'), true)
+check('…the visit as the screen has it: no read of the record of its own',
+  [has(detail, "from('job_inspections')"), has(detail, 'inspectionFiledReadOnly(user.role, job)')], [false, true])
 check('the 🎥 chip: cleans as before, an inspection with the switch, both with videos on and not read-only',
   has(detail, "{(!isTask || inspectionVideos) && videoEnabled && !readOnly && (\n              <TouchableOpacity style={styles.actionChip} onPress={() => openWalkthrough(null)}>"), true)
 check('…the only 🎥 walkthrough chip (no second one for tasks or laundry)', (detail.match(/onPress=\{\(\) => openWalkthrough\(null\)\}/g) ?? []).length, 1)

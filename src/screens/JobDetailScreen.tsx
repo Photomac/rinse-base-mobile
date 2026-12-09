@@ -64,7 +64,7 @@ import { mapsUrl, withPropertyLocation, type MapsAddress } from '../lib/mapsLink
 // Every cached read here is built in lib/jobReads, shared with the offline day
 // pack (lib/offlinePrefetch) so what it saves is exactly what this screen reads.
 import { crewClockRead, checkFirstStartRead, videosOwedRead, stayAtArrivalTenantRead, cleanStartNeedsDayRead, dashShiftRead, inventoryItemsRead, afterPhotoTenantRead, itemPhotosRead, inspectionVideosTenantRead } from '../lib/jobReads'
-import { inspectionVideosOn, INSPECTION_DEFAULT_TYPE } from '../lib/inspectionVideos'
+import { inspectionVideosOn, inspectionFiledReadOnly, INSPECTION_DEFAULT_TYPE } from '../lib/inspectionVideos'
 import { dayNeededFirst, dayRunningFrom } from '../lib/timeFix'
 import { videosInBlockers, videosInRefusal, videosFromOwedRows, videosStillOwed, arrivalOnClean } from '../lib/videosOwed'
 import { queuedJobVideos, announceVideos, flushVideoQueue, type WalkthroughType, type QueuedJobVideo } from '../lib/videoQueue'
@@ -522,8 +522,9 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
   // inspector gets the 🎥 recorder (Walk-through / Problem found), with
   // walkthrough videos on. Everything a clean's Arrival video starts (the
   // stay rating, Start's arrival question, what a clean owes) stays on
-  // `!isTask` (CKS 2026-12-09, lib/inspectionVideos).
-  const inspectionVideos = isInspection && inspectionVideosSwitch
+  // `!isTask` (CKS 2026-12-09, lib/inspectionVideos). Not once it is filed or
+  // held, for anyone but the office: the owner would see a later clip unreviewed.
+  const inspectionVideos = isInspection && inspectionVideosSwitch && !inspectionFiledReadOnly(user.role, job)
   // A job rule's departure check (lib/departureCheck): a Task at the guest's
   // checkout, ahead of the cleaners. Like a clean and an inspection it gets
   // Lost & found / damage and Supplies; it is still a Task otherwise (no
@@ -3103,8 +3104,9 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
               </TouchableOpacity>
             )}
             {/* The walkthrough recorder: cleans, and an inspection whose company
-                sends its videos to the property owner (CKS 2026-12-09). Never
-                a task, a laundry run or a departure check. */}
+                sends its videos to the property owner until it is filed or
+                held (CKS 2026-12-09). Never a task, a laundry run or a
+                departure check. */}
             {(!isTask || inspectionVideos) && videoEnabled && !readOnly && (
               <TouchableOpacity style={styles.actionChip} onPress={() => openWalkthrough(null)}>
                 <Text style={styles.actionChipIcon}>🎥</Text>
