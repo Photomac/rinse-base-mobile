@@ -23,8 +23,30 @@ const NOTIFICATIONS_ASKED = 'perm:notifications:asked'
 const CAMERA_ASKED = 'perm:camera:asked'
 const MEDIA_ASKED = 'perm:media:asked'
 const BG_DISCLOSURE_DECLINED_AT = 'perm:location:bg:declined_at'
+// Set by lib/clientVersion whenever it reads location allowed: covers installs
+// whose first ask came before FG_LOCATION_ASKED existed.
+const FG_LOCATION_SEEN_ALLOWED = 'perm:location:fg:seen_allowed'
 
 type Status = 'granted' | 'denied' | 'undetermined'
+
+/**
+ * Has this install asked for location before, or seen it allowed? An iPhone
+ * that reads "never asked" after that is on Allow Once
+ * (lib/locationSettingRules allowOnceFrom). `allowedNow` records it as seen.
+ * Never prompts, never throws.
+ */
+export async function locationAskedBefore(allowedNow: boolean): Promise<boolean> {
+  try {
+    if (allowedNow) {
+      await AsyncStorage.setItem(FG_LOCATION_SEEN_ALLOWED, '1')
+      return true
+    }
+    const [asked, seen] = await Promise.all([AsyncStorage.getItem(FG_LOCATION_ASKED), AsyncStorage.getItem(FG_LOCATION_SEEN_ALLOWED)])
+    return !!asked || !!seen
+  } catch {
+    return false
+  }
+}
 
 export async function openAppSettings() {
   if (Platform.OS === 'ios') await Linking.openURL('app-settings:')
