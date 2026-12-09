@@ -9,15 +9,57 @@
 import type { TranslationKey } from './i18n'
 import type { NeedsLocationFix, NeedsLocationWhy } from './clockInNeedsLocation'
 
-export type LocationSetting = 'always' | 'while_using' | 'off' | 'not_asked'
+export type LocationSetting = 'always' | 'while_using' | 'allow_once' | 'off' | 'not_asked'
 
 /** servicesOn: location services for the whole phone; fg / bg: the app's
- *  foreground ("while using") and background ("always") permission status. */
-export function locationSettingFrom(p: { servicesOn: boolean; fg: string | null | undefined; bg: string | null | undefined }): LocationSetting {
+ *  foreground ("while using") and background ("always") permission status;
+ *  allowOnce: this iPhone is on Allow Once (allowOnceFrom). */
+export function locationSettingFrom(p: { servicesOn: boolean; fg: string | null | undefined; bg: string | null | undefined; allowOnce?: boolean }): LocationSetting {
   if (!p.servicesOn) return 'off'
-  if (p.fg === 'granted') return p.bg === 'granted' ? 'always' : 'while_using'
+  if (p.fg === 'granted') return p.bg === 'granted' ? 'always' : p.allowOnce ? 'allow_once' : 'while_using'
   if (p.fg === 'denied') return 'off'
-  return 'not_asked'
+  return p.allowOnce ? 'allow_once' : 'not_asked'
+}
+
+/** Allowed on the first look after a launch, or after this long away: iOS
+ *  had time to end an Allow Once (it does soon after the app leaves the
+ *  screen; one True Shine iPhone, 2026-12-09, was reset within 19 minutes),
+ *  so the permission is kept: While using. */
+export const ALLOW_ONCE_KEPT_AWAY_MS = 60 * 60 * 1000
+
+/**
+ * Is this iPhone on "Allow Once" (or "Ask Next Time Or When I Share" in
+ * Settings)? Location is on for one visit, then iOS puts the app back to
+ * "never asked", so the Team page read "Location not asked yet" for a crew
+ * member whose every clock-in carried GPS (True Shine, 2026-12-09), and the
+ * office couldn't see why they dropped off the map between visits.
+ *
+ * Nothing in iOS says so; the sign is "never asked" on an install that asked
+ * before (or saw location allowed). It stays until something proves otherwise:
+ *   - Always (Allow Once can't be Always) or Don't Allow (a choice): no;
+ *   - allowed on the first look after a launch, or after ALLOW_ONCE_KEPT_AWAY_MS
+ *     away (`firstLook`, `awayMs` null for a launch): kept, so While using;
+ *   - allowed at any other look (right after the phone's own prompt, back
+ *     from a short trip away): unchanged, because Allow Once is allowed then too.
+ * Android's "Only this time" reads "denied" once it ends, so it counts as off,
+ * never as this.
+ */
+export function allowOnceFrom(p: {
+  os: string
+  prev: boolean
+  fg: string | null | undefined
+  bg: string | null | undefined
+  askedBefore: boolean
+  firstLook: boolean
+  awayMs: number | null
+}): boolean {
+  if (p.os !== 'ios') return false
+  if (p.bg === 'granted' || p.fg === 'denied') return false
+  if (p.fg === 'granted') {
+    const kept = p.firstLook && (p.awayMs == null || p.awayMs >= ALLOW_ONCE_KEPT_AWAY_MS)
+    return kept ? false : p.prev
+  }
+  return p.askedBefore
 }
 
 /** Precise location (iOS "Precise Location", Android fine vs approximate):

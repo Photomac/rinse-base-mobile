@@ -22,12 +22,13 @@
 
 import * as Updates from 'expo-updates'
 import * as Application from 'expo-application'
-import { Platform } from 'react-native'
+import { AppState, Platform } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import * as Location from 'expo-location'
 import { supabase } from './supabase'
 import { uuid4 } from './outbox'
-import { locationSettingFrom, preciseFrom, shouldReportLocation } from './locationSettingRules'
+import { allowOnceFrom, locationSettingFrom, preciseFrom, shouldReportLocation } from './locationSettingRules'
+import { locationAskedBefore } from './permissions'
 
 const INSTALL_KEY = 'rb_install_id'
 
@@ -69,6 +70,23 @@ export async function reportClientVersion(): Promise<void> {
 
 const LOCATION_SENT_KEY = 'rb_location_setting_sent'
 
+// iOS Allow Once (lib/locationSettingRules allowOnceFrom): what this run of the
+// app has concluded, and whether the next look is the first since the launch
+// or since a return from the background (with how long it was away). A trip
+// to the phone's own prompt or Control Center is 'inactive', not a return.
+let allowOnce = false
+let firstLook = true
+let awayMs: number | null = null
+let backgroundAt = 0
+AppState.addEventListener('change', (state) => {
+  if (state === 'background') backgroundAt = Date.now()
+  else if (state === 'active' && backgroundAt) {
+    awayMs = Date.now() - backgroundAt
+    backgroundAt = 0
+    firstLook = true
+  }
+})
+
 /** This phone's location setting (lib/locationSettingRules) on its install row
  *  (record_location_setting, rinsebase-app 20261023210300), for the Team page.
  *  On launch, and on each return to the app (they may have just changed it
@@ -81,14 +99,29 @@ export async function reportLocationSetting(force = false): Promise<void> {
       Location.getForegroundPermissionsAsync(),
       Location.getBackgroundPermissionsAsync().catch(() => null),
     ])
-    const setting = locationSettingFrom({ servicesOn, fg: fg?.status, bg: bg?.status })
-    const precise = setting === 'off' || setting === 'not_asked' ? null : preciseFrom(Platform.OS, fg as any)
+    const look = firstLook
+    firstLook = false
+    allowOnce = allowOnceFrom({
+      os: Platform.OS, prev: allowOnce, fg: fg?.status, bg: bg?.status,
+      askedBefore: await locationAskedBefore(fg?.status === 'granted'),
+      firstLook: look, awayMs: look ? awayMs : null,
+    })
+    const setting = locationSettingFrom({ servicesOn, fg: fg?.status, bg: bg?.status, allowOnce })
+    const precise = fg?.status === 'granted' && setting !== 'off' ? preciseFrom(Platform.OS, fg as any) : null
     const key = `${setting}|${precise}`
     const last = JSON.parse((await AsyncStorage.getItem(LOCATION_SENT_KEY)) || 'null')
     if (!force && !shouldReportLocation(last, key, Date.now())) return
     const { error } = await supabase.rpc('record_location_setting', {
       p_install_id: await installId(), p_setting: setting, p_precise: precise,
     })
+    // A server from before 'allow_once' (rinsebase-app 20261209183849_location_setting_allow_once, applied 12/09)
+    // refuses it (22023): send what it knows, and try Allow Once again next look.
+    if (error?.code === '22023' && setting === 'allow_once') {
+      await supabase.rpc('record_location_setting', {
+        p_install_id: await installId(), p_setting: fg?.status === 'granted' ? 'while_using' : 'not_asked', p_precise: precise,
+      })
+      return
+    }
     if (!error) await AsyncStorage.setItem(LOCATION_SENT_KEY, JSON.stringify({ key, at: Date.now() }))
   } catch {
     /* ignore */
