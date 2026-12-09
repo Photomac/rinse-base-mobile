@@ -121,7 +121,9 @@ check('no new incident, no notes box',
   [has(detail, '{isStarted && (!isTask || isInspection || isDepartureCheck) && !readOnly && <IncidentReportCard'), has(detail, '{isStarted && !readOnly && (\n          <View style={styles.card}>\n            <Text style={styles.sectionTitle}>{t(\'notes_for_office\')}')], [true, true])
 check('no Supplies or walkthrough chip',
   [has(detail, '{(!isTask || isInspection || isDepartureCheck) && !readOnly && (\n              <TouchableOpacity style={styles.actionChip} onPress={() => setShowInventory(true)}>'),
-   has(detail, '{!isTask && videoEnabled && !readOnly && (')], [true, true])
+   // (An inspection gets the recorder too where its company sends inspection
+   // videos to the property owner, CKS 2026-12-09: scripts/test-inspection-videos.mjs.)
+   has(detail, '{(!isTask || inspectionVideos) && videoEnabled && !readOnly && (')], [true, true])
 const bagCard = detail.slice(detail.indexOf('function TakeHomeLaundryCard'), detail.indexOf('const DEFAULT_CHECKLIST'))
 check('laundry bags: no −, + or Save when read-only',
   (bagCard.match(/\{!readOnly && <TouchableOpacity/g) || []).length, 3)
