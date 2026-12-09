@@ -187,6 +187,29 @@ check('nothing, or not ours: no mark', [R.readFenceMark(null), R.readFenceMark('
     L.locationSettingFrom({ servicesOn: false, fg: 'granted', bg: 'granted' }),
     L.locationSettingFrom({ servicesOn: true, fg: 'undetermined', bg: null }),
   ], ['always', 'while_using', 'while_using', 'off', 'off', 'not_asked'])
+  check('Allow Once: allowed for this visit, or back to "never asked"; off and Always still win', [
+    L.locationSettingFrom({ servicesOn: true, fg: 'granted', bg: 'undetermined', allowOnce: true }),
+    L.locationSettingFrom({ servicesOn: true, fg: 'undetermined', bg: 'undetermined', allowOnce: true }),
+    L.locationSettingFrom({ servicesOn: false, fg: 'undetermined', bg: null, allowOnce: true }),
+    L.locationSettingFrom({ servicesOn: true, fg: 'granted', bg: 'granted', allowOnce: true }),
+  ], ['allow_once', 'allow_once', 'off', 'always'])
+
+  // Zach K. (True Shine, 2026-12-09): every launch read "never asked", the
+  // phone's prompt, then allowed; between visits iOS reset it.
+  const H = 60 * 60_000
+  const look = (o) => L.allowOnceFrom({ os: 'ios', prev: false, fg: 'granted', bg: 'undetermined', askedBefore: true, firstLook: false, awayMs: null, ...o })
+  check('an iPhone that asked before and reads "never asked": Allow Once', look({ fg: 'undetermined' }), true)
+  check('…never asked on this install: just not asked yet', look({ fg: 'undetermined', askedBefore: false }), false)
+  check('…allowed right after the phone\'s prompt (not a first look): still Allow Once', look({ prev: true }), true)
+  check('…allowed on a return after 19 minutes: still Allow Once (it lasts while the visit does)', look({ prev: true, firstLook: true, awayMs: 19 * 60_000 }), true)
+  check('…allowed on a return after an hour away: kept, so While using', look({ prev: true, firstLook: true, awayMs: H }), false)
+  check('…allowed at a fresh launch: kept, so While using', look({ prev: true, firstLook: true, awayMs: null }), false)
+  check('…Always: never Allow Once', look({ prev: true, bg: 'granted' }), false)
+  check('…Don\'t Allow: a choice, not Allow Once', look({ prev: true, fg: 'denied' }), false)
+  check('Android never (its "Only this time" reads denied afterwards)', look({ os: 'android', fg: 'undetermined', prev: true }), false)
+  check('a While using iPhone stays While using on every look', [
+    look({ firstLook: true, awayMs: null }), look({ firstLook: true, awayMs: 5 * 60_000 }), look({}),
+  ], [false, false, false])
   check('precise, both systems', [
     L.preciseFrom('ios', { ios: { accuracy: 'full' } }), L.preciseFrom('ios', { ios: { accuracy: 'reduced' } }),
     L.preciseFrom('android', { android: { accuracy: 'fine' } }), L.preciseFrom('android', { android: { accuracy: 'coarse' } }),
@@ -203,6 +226,32 @@ check('nothing, or not ours: no mark', [R.readFenceMark(null), R.readFenceMark('
   check('the report only reads the phone\'s setting, never asks for one', /request[A-Za-z]*PermissionsAsync|ensure(Fore|Back)groundLocation/.test(cv), false)
   check('…on the install row record_client_version keeps', /supabase\.rpc\('record_location_setting', \{\s*p_install_id: await installId\(\), p_setting: setting, p_precise: precise,\s*\}\)/.test(cv), true)
   check('…again on each return to the app', /if \(state === 'active'\) \{\n        drain\(true\)\n[^\n]*\n        reportLocationSetting\(\)/.test(read('App.tsx')), true)
+  check('Allow Once is worked out on every look, from whether this install asked before (or saw it allowed)',
+    /allowOnce = allowOnceFrom\(\{\n\s*os: Platform\.OS, prev: allowOnce, fg: fg\?\.status, bg: bg\?\.status,\n\s*askedBefore: await locationAskedBefore\(fg\?\.status === 'granted'\),\n\s*firstLook: look, awayMs: look \? awayMs : null,\n\s*\}\)/.test(cv)
+    && /locationSettingFrom\(\{ servicesOn, fg: fg\?\.status, bg: bg\?\.status, allowOnce \}\)/.test(cv), true)
+  check('…a first look only after the background (the phone\'s prompt is "inactive", not a return)',
+    /if \(state === 'background'\) backgroundAt = Date\.now\(\)\n\s*else if \(state === 'active' && backgroundAt\) \{\n\s*awayMs = Date\.now\(\) - backgroundAt\n\s*backgroundAt = 0\n\s*firstLook = true/.test(cv), true)
+  check('…a server without allow_once (22023) gets what it knows, and it\'s tried again next look',
+    /if \(error\?\.code === '22023' && setting === 'allow_once'\) \{[\s\S]{0,200}p_setting: fg\?\.status === 'granted' \? 'while_using' : 'not_asked'[\s\S]{0,60}return\n\s*\}/.test(cv), true)
+  // The values the app sends are the ones the server takes, when the web repo is here.
+  let once = null
+  try {
+    const dir = join(process.env.RINSEBASE_WEB_REPO || join(repo, '..', 'rinsebase-app'), 'supabase/migrations')
+    const f = readdirSync(dir).find(n => n.endsWith('_location_setting_allow_once.sql'))
+    if (f) once = readFileSync(join(dir, f), 'utf8')
+  } catch { /* no web repo here */ }
+  if (!once) console.log('–  location setting server values skipped: no location_setting_allow_once migration (set RINSEBASE_WEB_REPO)')
+  else {
+    const appValues = (read('src/lib/locationSettingRules.ts').match(/export type LocationSetting = ([^\n]+)/)?.[1].match(/'[a-z_]+'/g) ?? []).sort()
+    const takes = (re) => (once.match(re)?.[1].match(/'[a-z_]+'/g) ?? []).sort()
+    check('the server\'s writer and column take exactly the app\'s five values', [
+      takes(/p_setting not in \(([^)]+)\)/), takes(/check \(location_setting in \(([^)]+)\)\)/)], [appValues, appValues])
+    check('…allow_once among them', appValues.includes("'allow_once'"), true)
+  }
+  const perms = read('src/lib/permissions.ts')
+  check('…"asked before" reads the ask flag and an allowed-seen flag, never prompts',
+    /export async function locationAskedBefore\(allowedNow: boolean\): Promise<boolean> \{[\s\S]*?AsyncStorage\.getItem\(FG_LOCATION_ASKED\), AsyncStorage\.getItem\(FG_LOCATION_SEEN_ALLOWED\)[\s\S]*?\n\}/.test(perms)
+    && !/request[A-Za-z]*PermissionsAsync/.test((perms.match(/export async function locationAskedBefore[\s\S]*?\n\}/) ?? [''])[0]), true)
 }
 
 // ── The office fence, the trail, Start my day in the sources ────────────────
