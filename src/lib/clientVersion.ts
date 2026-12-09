@@ -114,7 +114,7 @@ export async function reportLocationSetting(force = false): Promise<void> {
     const { error } = await supabase.rpc('record_location_setting', {
       p_install_id: await installId(), p_setting: setting, p_precise: precise,
     })
-    // A server from before 'allow_once' (rinsebase-app 20261209…_location_allow_once)
+    // A server from before 'allow_once' (rinsebase-app 20261209183849_location_setting_allow_once, applied 12/09)
     // refuses it (22023): send what it knows, and try Allow Once again next look.
     if (error?.code === '22023' && setting === 'allow_once') {
       await supabase.rpc('record_location_setting', {
