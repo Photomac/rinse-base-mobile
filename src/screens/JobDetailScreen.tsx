@@ -63,7 +63,8 @@ import { noteCachedJobs } from '../lib/cachePrune'
 import { mapsUrl, withPropertyLocation, type MapsAddress } from '../lib/mapsLink'
 // Every cached read here is built in lib/jobReads, shared with the offline day
 // pack (lib/offlinePrefetch) so what it saves is exactly what this screen reads.
-import { crewClockRead, checkFirstStartRead, videosOwedRead, stayAtArrivalTenantRead, cleanStartNeedsDayRead, dashShiftRead, inventoryItemsRead, afterPhotoTenantRead, itemPhotosRead } from '../lib/jobReads'
+import { crewClockRead, checkFirstStartRead, videosOwedRead, stayAtArrivalTenantRead, cleanStartNeedsDayRead, dashShiftRead, inventoryItemsRead, afterPhotoTenantRead, itemPhotosRead, inspectionVideosTenantRead } from '../lib/jobReads'
+import { inspectionVideosOn, inspectionFiledReadOnly, INSPECTION_DEFAULT_TYPE } from '../lib/inspectionVideos'
 import { dayNeededFirst, dayRunningFrom } from '../lib/timeFix'
 import { videosInBlockers, videosInRefusal, videosFromOwedRows, videosStillOwed, arrivalOnClean } from '../lib/videosOwed'
 import { queuedJobVideos, announceVideos, flushVideoQueue, type WalkthroughType, type QueuedJobVideo } from '../lib/videoQueue'
@@ -266,6 +267,10 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
   const answerDraftsRef = useRef<Record<string, string>>({})
   // Per-company switch (tenants.video_walkthroughs_enabled), off by default.
   const [videoEnabled, setVideoEnabled] = useState(false)
+  // The company sends an inspection's videos to the property owner
+  // (tenants.inspection_videos_to_owner, CKS 2026-12-09; lib/inspectionVideos):
+  // read on an inspection only. Off until its read says on.
+  const [inspectionVideosSwitch, setInspectionVideosSwitch] = useState(false)
   // The videos the company still needs for this clean (lib/videosOwed): the
   // server's last answer, kept for no signal.
   const [videosOwed, setVideosOwed] = useState<WalkthroughType[]>([])
@@ -513,6 +518,13 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
   const isInspection = job.job_type === 'inspection'
   // Any internal task (laundry run, generic task): no property/checklist/photos.
   const isTask = !!job.job_type && job.job_type !== 'clean'
+  // An inspection whose company sends its videos to the property owner: the
+  // inspector gets the 🎥 recorder (Walk-through / Problem found), with
+  // walkthrough videos on. Everything a clean's Arrival video starts (the
+  // stay rating, Start's arrival question, what a clean owes) stays on
+  // `!isTask` (CKS 2026-12-09, lib/inspectionVideos). Not once it is filed or
+  // held, for anyone but the office: the owner would see a later clip unreviewed.
+  const inspectionVideos = isInspection && inspectionVideosSwitch && !inspectionFiledReadOnly(user.role, job)
   // A job rule's departure check (lib/departureCheck): a Task at the guest's
   // checkout, ahead of the cleaners. Like a clean and an inspection it gets
   // Lost & found / damage and Supplies; it is still a Task otherwise (no
@@ -632,6 +644,14 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
     cachedRead(stayAtArrivalTenantRead(user.tenant_id))
       .then(r => setRateAtArrival(!r.error && (r.data as any)?.stay_rating_at_arrival === true))
       .catch(() => {})
+    // Whether an inspector records videos here for the property owner (CKS
+    // 2026-12-09): an inspection only. A database without the column, or no
+    // answer and nothing saved, is off.
+    if (isInspection) {
+      cachedRead(inspectionVideosTenantRead(user.tenant_id))
+        .then(r => setInspectionVideosSwitch(inspectionVideosOn(r)))
+        .catch(() => {})
+    }
     // Whether the company does this home's linen (lib/laundryCard), from the
     // Supplies list's saved read (the day pack keeps it). No answer is no.
     const linenAddr = job.client_addresses?.id || job.address_id
@@ -2743,9 +2763,10 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
     // Arrival until the clean is ~15 minutes in, finished after that, until the
     // recorder reads whether the clean has its arrival video. The crew can switch
     // it there. Day shift has no punch on the clean, so its Start is the clock
-    // (lib/finishedClean).
+    // (lib/finishedClean). An inspection has no arrival: Walk-through, always
+    // (CKS 2026-12-09, lib/inspectionVideos).
     const firstIn = timeEntries[0]?.clocked_in_at || activeEntry?.clocked_in_at || (dailyMode ? jobStartAt : null)
-    const defaultType = walkthroughDefault({ started: isStarted, startedAt: firstIn, now: Date.now() })
+    const defaultType = isInspection ? INSPECTION_DEFAULT_TYPE : walkthroughDefault({ started: isStarted, startedAt: firstIn, now: Date.now() })
     return <WalkthroughScreen job={job} user={user} defaultType={walkthroughFor ?? defaultType} asked={walkthroughFor != null}
       started={isStarted} startedAt={firstIn} owed={videosOwed}
       onSaved={askStayAfterVideo}
@@ -3082,7 +3103,11 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
                 <Text style={styles.actionChipLabel} numberOfLines={1}>{t('job_photos')}</Text>
               </TouchableOpacity>
             )}
-            {!isTask && videoEnabled && !readOnly && (
+            {/* The walkthrough recorder: cleans, and an inspection whose company
+                sends its videos to the property owner until it is filed or
+                held (CKS 2026-12-09). Never a task, a laundry run or a
+                departure check. */}
+            {(!isTask || inspectionVideos) && videoEnabled && !readOnly && (
               <TouchableOpacity style={styles.actionChip} onPress={() => openWalkthrough(null)}>
                 <Text style={styles.actionChipIcon}>🎥</Text>
                 <Text style={styles.actionChipLabel} numberOfLines={1}>{t('walkthrough_chip')}{videosOwed.length > 0 ? ` (${videosOwed.length})` : ''}</Text>

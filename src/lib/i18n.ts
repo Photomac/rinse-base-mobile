@@ -1025,6 +1025,12 @@ export const translations = {
     walkthrough_arrival_late: "This clean has no arrival video yet. Record Arrival only if the property is still as you found it. If you've already cleaned, switch to Finished.",
     walkthrough_too_short: 'Too short: a clip has to run at least 10 seconds to count as the required video.',
     walkthrough_discard: 'Discard',
+    // Videos on an inspection (company switch tenants.inspection_videos_to_owner, CKS 2026-12-09; lib/inspectionVideos)
+    insp_video_walk: 'Walk-through',
+    insp_video_problem: 'Problem found',
+    insp_video_note: 'Videos on an inspection go to the property owner with the clean. Photos stay with your office.',
+    insp_video_list_title: 'Videos for this inspection',
+    insp_video_none: 'No videos for this inspection yet.',
     // A checklist task that asks for a video clip (lib/lineVideos; WalkthroughScreen line mode)
     line_video_title: 'Video for this task',
     line_video_clip: 'Task clip',
@@ -2358,6 +2364,12 @@ export const translations = {
     walkthrough_arrival_late: 'Esta limpieza aún no tiene video de llegada. Graba Llegada solo si la propiedad sigue como la encontraste. Si ya limpiaste, cambia a Terminado.',
     walkthrough_too_short: 'Muy corto: el video tiene que durar al menos 10 segundos para contar como el video requerido.',
     walkthrough_discard: 'Descartar',
+    // Videos en una inspección (interruptor de la empresa tenants.inspection_videos_to_owner, CKS 2026-12-09; lib/inspectionVideos)
+    insp_video_walk: 'Recorrido',
+    insp_video_problem: 'Problema encontrado',
+    insp_video_note: 'Los videos de una inspección le llegan al dueño de la propiedad junto con la limpieza. Las fotos se quedan con tu oficina.',
+    insp_video_list_title: 'Videos de esta inspección',
+    insp_video_none: 'Esta inspección todavía no tiene videos.',
     // Una tarea de la lista que pide un video (lib/lineVideos; WalkthroughScreen modo tarea)
     line_video_title: 'Video de esta tarea',
     line_video_clip: 'Clip de la tarea',
@@ -3690,6 +3702,12 @@ export const translations = {
     walkthrough_arrival_late: 'Esta limpeza ainda não tem vídeo de chegada. Grave Chegada só se o imóvel ainda estiver como você encontrou. Se já limpou, mude para Concluído.',
     walkthrough_too_short: 'Muito curto: o vídeo precisa ter pelo menos 10 segundos para contar como o vídeo exigido.',
     walkthrough_discard: 'Descartar',
+    // Vídeos numa inspeção (chave da empresa tenants.inspection_videos_to_owner, CKS 2026-12-09; lib/inspectionVideos)
+    insp_video_walk: 'Vistoria',
+    insp_video_problem: 'Problema encontrado',
+    insp_video_note: 'Os vídeos de uma inspeção vão para o proprietário do imóvel junto com a limpeza. As fotos ficam com o seu escritório.',
+    insp_video_list_title: 'Vídeos desta inspeção',
+    insp_video_none: 'Esta inspeção ainda não tem vídeos.',
     // Uma tarefa da lista que pede um vídeo (lib/lineVideos; WalkthroughScreen modo tarefa)
     line_video_title: 'Vídeo desta tarefa',
     line_video_clip: 'Clipe da tarefa',

@@ -147,8 +147,11 @@ const ownTenantReads = [...code.matchAll(/from\('tenants'\)\s*\.select\('([^']+)
 // day-shift clean, and crew_time_fixes (lib/timeFix timeFixesOn) only at End
 // my day and with My week's asks, so both stay off every clean's shared request.
 // clock_in_needs_location (lib/needsLocation) is read only when Clock in,
-// Resume or Start my day is tapped, the same.
-check('no read in jobReads sends a listed column on its own any more (the driver pickup time and the Fix my times / Start-my-day / location-required switches stay their own)', ownTenantReads, ['clean_start_needs_day', 'crew_time_fixes', 'clock_in_needs_location', 'default_checkout_time'])
+// Resume or Start my day is tapped, the same. inspection_videos_to_owner
+// (lib/inspectionVideos, CKS 2026-12-09) is read only on an inspection, and
+// in the shared request a database without it would send every clean's
+// settings back to one request each.
+check('no read in jobReads sends a listed column on its own any more (the driver pickup time and the Fix my times / Start-my-day / location-required / inspection-videos switches stay their own)', ownTenantReads, ['inspection_videos_to_owner', 'clean_start_needs_day', 'crew_time_fixes', 'clock_in_needs_location', 'default_checkout_time'])
 
 console.log(`\n${pass} passed, ${fail} failed`)
 if (fail) process.exit(1)

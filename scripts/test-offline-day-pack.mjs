@@ -217,6 +217,9 @@ const SCENARIOS = [
   'stayAtArrivalBeforeMigration',
   'afterPhotoSwitchRidesAlong',
   'afterPhotoSwitchBeforeMigration',
+  'inspectionVideosSwitchRidesAlong',
+  'inspectionVideosNotAskedOnCleans',
+  'inspectionVideosSwitchBeforeMigration',
 ]
 
 try {
