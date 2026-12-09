@@ -8,6 +8,12 @@
 // at arrival, an Arrival video does (CKS 2026-11-17), and Start opens this
 // screen on Arrival.
 //
+// On an inspection (CKS 2026-12-09, a company switch: lib/inspectionVideos) the
+// two kinds are Walk-through (stored 'after', where it opens) and Problem
+// found (stored 'before'), and the videos go to the property owner with the
+// clean. There is no arrival there: no guess from what the clean has or the
+// clock, no late-arrival note, and the job's screen asks no stay rating.
+//
 // Line mode (`line`): a clip for one checklist line that asks for a video
 // (lib/lineVideos). Same camera, sound off, same queue; no Arrival/Finished,
 // at most a minute, at least 3 seconds to count, and saving it ticks the line
@@ -33,6 +39,7 @@ import {
 import { LINE_CLIP_MAX_SECONDS, LINE_CLIP_MIN_SECONDS, lineClipCaption } from '../lib/lineVideos'
 import { WALKTHROUGH_MIN_SECONDS, arrivalOnClean } from '../lib/videosOwed'
 import { arrivalIsLate, walkthroughDefault } from '../lib/finishedClean'
+import { walkthroughTypes, walkthroughTypeKey } from '../lib/inspectionVideos'
 import { useLang } from '../contexts/LangContext'
 import { ti } from '../lib/i18n'
 import { SLATE_DARK, GOLD } from '../lib/theme'
@@ -112,7 +119,9 @@ export function WalkthroughScreen({ job, user, defaultType, asked = false, start
 
   const addr = job.client_addresses as any
   const client = job.clients as any
-  const typeLabel = (tp: VideoType) => t(tp === 'line' ? 'line_video_clip' : tp === 'before' ? 'walkthrough_type_before' : 'walkthrough_type_after')
+  // An inspection's own videos (not a checklist line's clip on one).
+  const inspection = !line && job?.job_type === 'inspection'
+  const typeLabel = (tp: VideoType) => t(tp === 'line' ? 'line_video_clip' : walkthroughTypeKey(tp, inspection))
   const lineId = line?.id ?? null
   const maxSeconds = lineId ? LINE_CLIP_MAX_SECONDS : WALKTHROUGH_MAX_SECONDS
 
@@ -135,8 +144,9 @@ export function WalkthroughScreen({ job, user, defaultType, asked = false, start
       queuedJobVideos(job.id).catch((): QueuedJobVideo[] => []),
     ])
     const queued = allQueued.filter(v => (lineId ? v.video_type === 'line' && v.checklist_item_id === lineId : v.video_type !== 'line'))
-    // (Line mode has no Arrival / Finished to settle.)
-    const arrival = lineId ? null : arrivalOnClean([serverRes.error ? null : ((serverRes.data as any[]) ?? []), announcedRes.error ? null : ((announcedRes.data as any[]) ?? []), queued])
+    // (Line mode has no Arrival / Finished to settle, and an inspection has no
+    // arrival: its 'before' is Problem found, so it stays where it opened.)
+    const arrival = lineId || inspection ? null : arrivalOnClean([serverRes.error ? null : ((serverRes.data as any[]) ?? []), announcedRes.error ? null : ((announcedRes.data as any[]) ?? []), queued])
     setHasArrival(arrival)
     if (arrival !== null && !typeSettled.current) {
       typeSettled.current = true
@@ -157,7 +167,7 @@ export function WalkthroughScreen({ job, user, defaultType, asked = false, start
       key: r.id, video_type: r.video_type, duration_seconds: r.duration_seconds, size_bytes: r.size_bytes, state: 'uploaded',
     }))
     setRows([...onDevice, ...uploaded])
-  }, [job.id, job.status, started, cleanStartedAt, lineId])
+  }, [job.id, job.status, started, cleanStartedAt, lineId, inspection])
 
   useEffect(() => {
     loadList().catch(() => {})
@@ -326,7 +336,7 @@ export function WalkthroughScreen({ job, user, defaultType, asked = false, start
       </View>
 
       {!line && <View style={styles.typeRow}>
-        {(['before', 'after'] as const).map(tp => (
+        {walkthroughTypes(inspection).map(tp => (
           <TouchableOpacity key={tp} disabled={recording || !!recorded} onPress={() => { typeSettled.current = true; setVideoType(tp) }}
             style={[styles.typeBtn, videoType === tp && styles.typeBtnOn, (recording || !!recorded) && videoType !== tp && { opacity: 0.4 }]}>
             <Text style={[styles.typeBtnText, videoType === tp && styles.typeBtnTextOn]} numberOfLines={1}>{typeLabel(tp)}</Text>
@@ -338,6 +348,9 @@ export function WalkthroughScreen({ job, user, defaultType, asked = false, start
         && arrivalIsLate({ started, startedAt: cleanStartedAt, now: Date.now() }) && (
         <Text style={styles.lateNote}>{t('walkthrough_arrival_late')}</Text>
       )}
+
+      {/* Who sees what an inspector films (CKS 2026-12-09). */}
+      {inspection && !recording && !recorded && <Text style={styles.inspNote}>{t('insp_video_note')}</Text>}
 
       <View style={styles.cameraWrap}>
         <CameraView
@@ -396,9 +409,9 @@ export function WalkthroughScreen({ job, user, defaultType, asked = false, start
         <ScrollView style={styles.list} contentContainerStyle={{ padding: 14, paddingBottom: 28 }}>
           <Text style={styles.intro}>{t(line ? 'line_video_intro' : 'walkthrough_intro')}</Text>
           {justSaved && <Text style={styles.savedNote}>✓ {t('walkthrough_saved_note')}</Text>}
-          <Text style={styles.listTitle}>{t('walkthrough_list_title')}</Text>
+          <Text style={styles.listTitle}>{t(inspection ? 'insp_video_list_title' : 'walkthrough_list_title')}</Text>
           {rows.length === 0 ? (
-            <Text style={styles.empty}>{t('walkthrough_none')}</Text>
+            <Text style={styles.empty}>{t(inspection ? 'insp_video_none' : 'walkthrough_none')}</Text>
           ) : rows.map(r => (
             <View key={r.key} style={[styles.row, rowTrouble(r) && styles.rowFailing]}>
               <Text style={styles.rowIcon}>{r.state === 'uploaded' ? '✅' : rowTrouble(r) ? '⚠️' : '⏳'}</Text>
@@ -443,6 +456,7 @@ const styles = StyleSheet.create({
   permText: { fontSize: 15, color: '#374151', textAlign: 'center', lineHeight: 21 },
   typeRow: { flexDirection: 'row', gap: 8, padding: 10, backgroundColor: NAVY },
   lateNote: { color: '#FCD34D', fontSize: 13, fontWeight: '700', paddingHorizontal: 12, paddingBottom: 10, backgroundColor: NAVY },
+  inspNote: { color: 'rgba(255,255,255,0.85)', fontSize: 12.5, fontWeight: '600', lineHeight: 17, paddingHorizontal: 12, paddingBottom: 10, backgroundColor: NAVY },
   typeBtn: { flex: 1, paddingVertical: 9, paddingHorizontal: 8, borderRadius: 20, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.25)', alignItems: 'center' },
   typeBtnOn: { backgroundColor: GOLD, borderColor: GOLD },
   typeBtnText: { fontSize: 12.5, fontWeight: '700', color: 'rgba(255,255,255,0.8)' },

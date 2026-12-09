@@ -188,6 +188,18 @@ export const tenantVideoRead = (tenantId: string): CacheRead => ({
   q: () => tenantColumns(tenantId, ['video_walkthroughs_enabled']),
 })
 
+/** The company's switch (tenants.inspection_videos_to_owner, rinse-base-app,
+ *  CKS 2026-12-09; lib/inspectionVideos): an inspector records walk-through and
+ *  problem videos on an inspection, for the property owner. Its own request,
+ *  read only on an inspection, so a clean's screen asks for nothing more; and
+ *  not in the shared settings request (lib/tenantColumnsCore), where a
+ *  database without the column would send every clean's settings back to one
+ *  request each. Before that migration it fails, which means off. */
+export const inspectionVideosTenantRead = (tenantId: string): CacheRead => ({
+  key: `inspvid:${tenantId}`,
+  q: () => supabase.from('tenants').select('inspection_videos_to_owner').eq('id', tenantId).maybeSingle(),
+})
+
 /** What this clean still owes in walkthrough videos (lib/videosOwed). */
 export const videosOwedRead = (jobId: string): CacheRead => ({
   key: `videosowed:${jobId}`,
@@ -962,5 +974,8 @@ export function jobPackReads(job: any, user: any): PackRead[] {
   }
   // An inspection visit opens the walkthrough directly.
   if (job.job_type === 'inspection') reads.push(...walkthrough())
+  // ...and whether the company sends its videos to the property owner, so the
+  // 🎥 recorder is there with no signal (CKS 2026-12-09, lib/inspectionVideos).
+  if (job.job_type === 'inspection') reads.push(inspectionVideosTenantRead(user.tenant_id))
   return reads
 }
