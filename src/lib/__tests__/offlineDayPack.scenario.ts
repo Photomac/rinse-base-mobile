@@ -121,7 +121,7 @@ function seedServer() {
   server.tables = {
     jobs,
     client_addresses: Object.values(ADDR).map(addressRow),
-    tenants: [{ id: T, video_walkthroughs_enabled: false, default_checkin_time: '16:00', default_checklist_seed: 'generated', checklist_execution_mode: 'detailed', crew_prep_linens: true, check_first_required: true, enforce_photo_requirements: true, crew_supply_counts: true, restock_two_choice: false, stay_rating_photos_required: 0, stay_rating_at_arrival: false, require_after_photo: true, clock_in_location_required: false, lat: 34.87, lng: -111.76, home_base_precision: null, home_base_label: null }],
+    tenants: [{ id: T, video_walkthroughs_enabled: false, default_checkin_time: '16:00', default_checklist_seed: 'generated', checklist_execution_mode: 'detailed', crew_prep_linens: true, check_first_required: true, enforce_photo_requirements: true, crew_supply_counts: true, restock_two_choice: false, stay_rating_photos_required: 0, stay_rating_at_arrival: false, require_after_photo: true, inspection_videos_to_owner: false, clock_in_location_required: false, lat: 34.87, lng: -111.76, home_base_precision: null, home_base_label: null }],
     job_assignments: jobs.flatMap(j => j.crew.map((c: any) => ({ job_id: j.id, user_id: c.user_id, is_lead: c.is_lead, users: { id: c.user_id, full_name: NAMES[c.user_id] } }))),
     address_checklist_templates: [
       { id: 'tp1', address_id: 'A2', room: 'Kitchen', title: 'Wipe counters', sort_order: 1, requires_photo: false },
@@ -2180,6 +2180,40 @@ const scenarios: Record<string, () => Promise<void>> = {
     ok('a database without the after-photo switch: the pack still saves', (await c.prefetchDays(CREW)).status === 'saved')
     ok('…nothing saved for the refused read', !cached(`tenafter:${T}`))
     ok('…and the arrival switch still saves beside it', cached(`sraten:${T}`), JSON.stringify(cachedVal(`sraten:${T}`)))
+  },
+
+  // Inspection videos to the property owner (tenants.inspection_videos_to_owner,
+  // CKS 2026-12-09; lib/inspectionVideos): the pack saves the company's switch
+  // with a day that has an inspection, so the 🎥 recorder is there with no
+  // signal. A day of cleans never asks for it. A database before its migration
+  // refuses the read: the pack still saves, nothing is saved for it (the
+  // screen reads that as off), and the video switch still saves beside it.
+  async inspectionVideosSwitchRidesAlong() {
+    setClock(EVENING); seedServer(); seedSession()
+    server.tables.tenants[0].inspection_videos_to_owner = true
+    server.tables.jobs = server.tables.jobs.map((j: any) => (j.id === 'J-red' ? { ...j, job_type: 'inspection' } : j))
+    const c = load()
+    ok('a day with an inspection: the pack saves', (await c.prefetchDays(CREW)).status === 'saved')
+    ok('…with the company\'s inspection-videos switch', cachedVal(`inspvid:${T}`)?.inspection_videos_to_owner === true, JSON.stringify(cachedVal(`inspvid:${T}`)))
+  },
+  async inspectionVideosNotAskedOnCleans() {
+    setClock(EVENING); seedServer(); seedSession()
+    server.tables.tenants[0].inspection_videos_to_owner = true
+    const c = load()
+    ok('a day of cleans: the pack saves', (await c.prefetchDays(CREW)).status === 'saved')
+    const askedFor = server.asked.filter(a => a.table === 'tenants' && /\binspection_videos_to_owner\b/.test(a.params.get('select') || '')).length
+    ok('…and never asks for the inspection switch', askedFor === 0 && !cached(`inspvid:${T}`), String(askedFor))
+  },
+  async inspectionVideosSwitchBeforeMigration() {
+    setClock(EVENING); seedServer(); seedSession()
+    server.tables.tenants[0].video_walkthroughs_enabled = true
+    server.tables.jobs = server.tables.jobs.map((j: any) => (j.id === 'J-red' ? { ...j, job_type: 'inspection' } : j))
+    server.missingColumns = { tenants: ['inspection_videos_to_owner'] }
+    const c = load()
+    ok('a database without the column: the pack still saves', (await c.prefetchDays(CREW)).status === 'saved')
+    const askedFor = server.asked.filter(a => a.table === 'tenants' && /\binspection_videos_to_owner\b/.test(a.params.get('select') || '')).length
+    ok('…the inspection asked for the switch, and was refused: nothing saved for it', askedFor > 0 && !cached(`inspvid:${T}`), String(askedFor))
+    ok('…and the walkthrough video switch still saves beside it', cachedVal(`tenvideo:${T}`)?.video_walkthroughs_enabled === true, JSON.stringify(cachedVal(`tenvideo:${T}`)))
   },
 
   // Whatever goes wrong inside a load, Supplies' and the walkthrough's

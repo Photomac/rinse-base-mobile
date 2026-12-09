@@ -94,7 +94,7 @@ const PROPERTY_KEYS = (A: string) => [
 const OTHER_KEYS = [
   `dataCache:dash:today:${U}`, `dataCache:dash:month:${U}`, `dataCache:dash:pay:${U}`, `dataCache:dash:shift:${U}`,
   `dataCache:sched:${U}`, `dataCache:track:open:${U}`, `dataCache:track:mode:${T}`, `dataCache:openjobs:${T}`,
-  `dataCache:tenvideo:${T}`, `dataCache:tenseed:${T}`, `dataCache:tenmode:${T}`, `dataCache:nextarr:ten:${T}`,
+  `dataCache:tenvideo:${T}`, `dataCache:inspvid:${T}`, `dataCache:tenseed:${T}`, `dataCache:tenmode:${T}`, `dataCache:nextarr:ten:${T}`,
   `dataCache:cften:${T}`, `dataCache:prep:ten:${T}`, `dataCache:prep:addr:${U}:2026-10-13`, `dataCache:prep:cflines:${U}:2026-10-13`, `dataCache:daypack:${U}`, `dataCache:crewNoteAckPending`,
   'writeOutbox', 'writeOutboxRejected', 'rinsebase.photoQueue.v1', 'language', `jobScope:${U}`, `prep:${U}:2026-09-01`,
   'arrival:J-old', 'mt:es:abc:12',
@@ -192,6 +192,8 @@ const scenarios: Record<string, () => Promise<void>> = {
       linenTypesRead: () => R.linenTypesRead(T),
       stayPhotosTenantRead: () => R.stayPhotosTenantRead(T),
       stayAtArrivalTenantRead: () => R.stayAtArrivalTenantRead(T),
+      // Does the company send inspection videos to the property owner (lib/inspectionVideos): one key per company, kept.
+      inspectionVideosTenantRead: () => R.inspectionVideosTenantRead(T),
       // Does the company want an after photo (lib/afterPhotoOffline): one key per company, kept.
       afterPhotoTenantRead: () => R.afterPhotoTenantRead(T),
       // "Start my day before a clean" (lib/timeFix): one key per company, kept.
