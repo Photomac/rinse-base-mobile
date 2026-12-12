@@ -177,6 +177,7 @@ const SCENARIOS = [
   'checklistQuietReloadAfterTenMinutesReadsAll',
   'checklistFullLoadPicksUpOfficeEdits',
   'checklistKeepsOnlyLiveAnswers',
+  'checklistTraineeLinesByRole',
   'stopDetailsOnAHangingLink',
   'stopDetailsOnATrickle',
   'stopDetailsSavedRosterKeepsClockIn',

@@ -6,6 +6,12 @@
 // The room accordion in JobDetailScreen and the paused card both read these,
 // so the list can never disagree with the green ticks below it. Pure (no
 // React, no Supabase) so scripts/test-left-to-do.mjs runs it under Node.
+//
+// Only the lines that count toward done count here (RoomDeps.countsLine):
+// lines for trainees only are reminders (lib/traineeLines, Ensura Clean
+// 2026-12-12) and never hold a room, show in its count, or make "Left to do".
+// So a room's state is the same for a trainee, who sees those lines, as for a
+// cleaner, who doesn't.
 
 export type RoomGroup = { key: string; name: string; mode: string; items: any[] }
 
@@ -56,9 +62,18 @@ export type RoomDeps = {
   notOwed: (reqId: string, required: boolean) => boolean
   /** A line that asks a question (lib/lineAnswers). */
   questionType: (item: any) => unknown
+  /** A line that counts toward done (lib/traineeLines countsTowardDone: a
+   *  trainee line never does). */
+  countsLine: (item: any) => boolean
 }
 
 export type RoomState = {
+  /** The room's lines that count toward done (tasks + verifies). */
+  lines: number
+  /** The room is in the rooms total: it has a line that counts, or photos to
+   *  take. A room of trainee lines only is not, as it isn't on a cleaner's
+   *  phone at all. */
+  inTotals: boolean
   tasks: any[]
   verifies: any[]
   doneTasks: number
@@ -72,23 +87,27 @@ export type RoomState = {
 
 /** One room's progress: the checklist card's rule for a green ✓. */
 export function roomState(g: RoomGroup, d: RoomDeps): RoomState {
-  const tasks = g.items.filter((i: any) => i.item_kind !== 'verify')
-  const verifies = g.items.filter((i: any) => i.item_kind === 'verify')
+  const counted = g.items.filter((i: any) => d.countsLine(i))
+  const tasks = counted.filter((i: any) => i.item_kind !== 'verify')
+  const verifies = counted.filter((i: any) => i.item_kind === 'verify')
   const doneTasks = tasks.filter((i: any) => d.checked[i.id]).length
   const answered = verifies.filter((i: any) => i.result != null || d.checked[i.id]).length
-  const issues = verifies.filter((i: any) => i.result === 'issue').length
+  // Problems found, on any line the viewer sees: a trainee's report shows too.
+  const issues = g.items.filter((i: any) => i.item_kind === 'verify' && i.result === 'issue').length
   const evRows = d.evidence.filter((e: any) => (e.room_id || '__other__') === g.key)
   const evReq = evRows.filter((e: any) => e.required && !d.notOwed(e.id, e.required))
   const req = { total: evReq.length, done: evReq.filter((e: any) => e.photo_url).length }
   const signed = !!d.signoffs[g.key]
   // A question isn't answered by the room's sign-off (lib/lineAnswers).
-  const questionsLeft = g.items.filter((i: any) => d.questionType(i) && i.answer == null).length
+  const questionsLeft = counted.filter((i: any) => d.questionType(i) && i.answer == null).length
   const workDone = g.mode === 'room_complete'
     ? signed && questionsLeft === 0
     : doneTasks === tasks.length && answered === verifies.length
   return {
+    lines: counted.length,
+    inTotals: counted.length > 0 || evRows.length > 0,
     tasks, verifies, doneTasks, answered, issues, req, signed, questionsLeft,
-    complete: g.items.length > 0 && workDone && req.done >= req.total,
+    complete: counted.length > 0 && workDone && req.done >= req.total,
   }
 }
 
@@ -107,13 +126,17 @@ export type LeftRoom = {
 
 export type LeftToDo = { rooms: LeftRoom[]; roomsTotal: number; roomsDone: number; photosLeft: number }
 
-/** The rooms with something still to do, in walking order, and what. */
+/** The rooms with something still to do, in walking order, and what. A room
+ *  of trainee lines only is in none of it (RoomState.inTotals). */
 export function leftToDo(shown: RoomGroup[], d: RoomDeps): LeftToDo {
   const rooms: LeftRoom[] = []
+  let roomsTotal = 0
   let roomsDone = 0
   let photosLeft = 0
   for (const g of shown) {
     const st = roomState(g, d)
+    if (!st.inTotals) continue
+    roomsTotal++
     if (st.complete) { roomsDone++; continue }
     const byRoom = g.mode === 'room_complete'
     const left: LeftRoom = {
@@ -121,7 +144,7 @@ export function leftToDo(shown: RoomGroup[], d: RoomDeps): LeftToDo {
       name: g.name,
       itemsLeft: byRoom ? 0 : (st.tasks.length - st.doneTasks) + (st.verifies.length - st.answered),
       photosLeft: Math.max(0, st.req.total - st.req.done),
-      needsSignoff: byRoom && g.items.length > 0 && !st.signed,
+      needsSignoff: byRoom && st.lines > 0 && !st.signed,
       questionsLeft: byRoom ? st.questionsLeft : 0,
     }
     photosLeft += left.photosLeft
@@ -129,5 +152,5 @@ export function leftToDo(shown: RoomGroup[], d: RoomDeps): LeftToDo {
     // listed: it would read "0 left".
     if (left.itemsLeft > 0 || left.photosLeft > 0 || left.needsSignoff || left.questionsLeft > 0) rooms.push(left)
   }
-  return { rooms, roomsTotal: shown.length, roomsDone, photosLeft }
+  return { rooms, roomsTotal, roomsDone, photosLeft }
 }
