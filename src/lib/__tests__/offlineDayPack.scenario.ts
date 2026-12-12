@@ -190,6 +190,11 @@ function seedServer() {
   // every line a plain tick unless a scenario says otherwise.
   server.tables.job_checklist_items = server.tables.job_checklist_items
     .map(r => ({ video_mode: 'off', answer_type: 'tick', flag_answer: null, answer: null, ...r }))
+  // Lines for trainees only (lib/traineeLines, Ensura Clean 2026-12-12): the
+  // clean's rows and the property's lines carry the flag; none unless a
+  // scenario says so.
+  server.tables.job_checklist_items = server.tables.job_checklist_items.map(r => ({ trainee_only: false, ...r }))
+  server.tables.address_checklist_templates = server.tables.address_checklist_templates.map(r => ({ trainee_only: false, ...r }))
   server.beforeLineAsks = false
   server.missingColumns = {}
   // crew_job_context(uuid[]) (rinse-base-app 20261113171611), as the database
@@ -1212,6 +1217,79 @@ const scenarios: Record<string, () => Promise<void>> = {
     server.rest = []
     await o2.card.load(JOBS.red, CREW, 'A2', DEFAULTS, true)
     ok('rooms timed out at the open (an error, not a live answer): nothing kept, the quiet reload reads them all', STATIC_TABLES.every(t => readsOf(t) > 0), STATIC_TABLES.map(t => `${t}:${readsOf(t)}`).join(' '))
+  },
+
+  // Ensura Clean, 2026-12-12: lines the office marks for trainees only show to
+  // trainees and the office, decided by the viewer's role when the card loads
+  // (lib/traineeLines); cleaners, lead cleaners and inspectors never see one.
+  // They are read with the clean's own rows, so they ride along in the pack,
+  // and a tick queued with no signal lays over them as over any line.
+  async checklistTraineeLinesByRole() {
+    setClock(EVENING); seedServer(); seedSession()
+    const traineeRow = (id: string, job: string, task: string, sort: number, completed: boolean) => ({
+      id, job_id: job, room: 'Kitchen', task, sort_order: sort, completed, photo_required: false, room_id: null, item_kind: 'task',
+      level: 'guidance', result: null, issue_note: null, video_mode: 'off', answer_type: 'tick', flag_answer: null, answer: null, trainee_only: true,
+    })
+    server.tables.job_checklist_items.push(traineeRow('ci4', 'J-red', 'Show your lead the oven before you clean it', 4, true))
+    const as = (role: string) => ({ ...CREW, role })
+    let c = load()
+    ok('evening: the pack saves', (await c.prefetchDays(as('trainee'))).status === 'saved')
+    const saved = cachedVal('chkrows:J-red') ?? []
+    ok('the flag rides along in the saved rows', saved.find((r: any) => r.id === 'ci4')?.trainee_only === true && saved.find((r: any) => r.id === 'ci1')?.trainee_only === false,
+      JSON.stringify(saved.map((r: any) => [r.id, r.trainee_only])))
+
+    const view = async (role: string, job: any = JOBS.red) => {
+      const shows: any[] = []
+      const card = c.checklistCard({ show: (v: any) => { shows.push(v) }, setLoading: () => {} })
+      await card.load(job, as(role), 'A2', DEFAULTS)
+      return shows.at(-1)
+    }
+    const itemIds = (v: any) => (v?.items ?? []).map((i: any) => i.id).join(',')
+    const SEE = ['trainee', 'owner', 'admin', 'manager', 'dispatcher']
+    const DONT = ['cleaner', 'lead_cleaner', 'inspector', 'maintenance']
+    c = relaunch(); scaleDeadlines(c)
+    const seen: Record<string, any> = {}
+    for (const role of [...SEE, ...DONT]) seen[role] = await view(role)
+    ok('trainees and the office see the trainee line, flagged, its tick with it',
+      SEE.every(r => itemIds(seen[r]) === 'ci2,ci3,ci1,ci4' && seen[r].items.find((i: any) => i.id === 'ci4')?.trainee_only === true && seen[r].checked.ci4 === true),
+      SEE.map(r => `${r}:${itemIds(seen[r])}`).join(' '))
+    ok('…the other lines stay plain', SEE.every(r => seen[r].items.filter((i: any) => i.trainee_only).length === 1))
+    ok('cleaners, lead cleaners, inspectors and the rest don\'t, nor its tick',
+      DONT.every(r => itemIds(seen[r]) === 'ci2,ci3,ci1' && !('ci4' in seen[r].checked)),
+      DONT.map(r => `${r}:${itemIds(seen[r])}:${Object.keys(seen[r].checked)}`).join(' '))
+
+    // No signal: the saved copy, and a trainee unticks the line. The queued
+    // write lays over it for her; a cleaner on the same phone still sees none.
+    setClock(MORNING); seedSession()
+    server.mode = 'offline'
+    c = relaunch(); scaleDeadlines(c)
+    const w = await c.writeThrough({ table: 'job_checklist_items', op: 'update', match: { id: 'ci4' }, values: { completed: false, completed_at: null, completed_by: null } })
+    const off = await view('trainee')
+    ok('no signal: her queued untick lays over the saved line, still flagged',
+      w.queued && itemIds(off) === 'ci2,ci3,ci1,ci4' && !off.checked.ci4 && off.items.find((i: any) => i.id === 'ci4')?.trainee_only === true,
+      `${w.queued} ${itemIds(off)} ${JSON.stringify(off?.checked)}`)
+    ok('…and a cleaner still doesn\'t see it', itemIds(await view('cleaner')) === 'ci2,ci3,ci1')
+    seedSession(); server.mode = 'online'
+    await c.flushOutbox()
+    const row = server.tables.job_checklist_items.find((r: any) => r.id === 'ci4')
+    ok('signal back: delivered as any tick (one update by id), the flag as it was', row.completed === false && row.trainee_only === true &&
+      server.rest.filter(r => r.method === 'PATCH' && r.table === 'job_checklist_items' && r.params.get('id') === 'eq.ci4').length === 1)
+
+    // A clean that was never seeded: the property's line carries the flag
+    // (room order: Bath, then Kitchen).
+    server.tables.address_checklist_templates.push({ id: 'tp3', address_id: 'A2', room: 'Kitchen', title: 'Ask before using the oven cleaner', sort_order: 3, requires_photo: false, trainee_only: true })
+    const unseeded = { ...JOBS.red, id: 'J-unseeded' }
+    const tv = await view('trainee', unseeded), cv = await view('cleaner', unseeded)
+    ok('a clean never seeded: a trainee sees the property\'s trainee line, flagged',
+      itemIds(tv) === 'tp2,tp1,tp3' && tv.items.find((i: any) => i.id === 'tp3')?.trainee_only === true, itemIds(tv))
+    ok('…a cleaner the property\'s other lines', itemIds(cv) === 'tp2,tp1', itemIds(cv))
+
+    // Every one of the clean's own rows a trainee line: a cleaner gets no
+    // list, never the property's lines or the company default in their place.
+    server.tables.job_checklist_items.push(traineeRow('ct1', 'J-tonly', 'Watch your lead make the first bed', 1, false))
+    const tonly = { ...JOBS.red, id: 'J-tonly' }
+    ok('a clean of trainee lines only: a cleaner sees no list (not the template, not the default)', itemIds(await view('cleaner', tonly)) === '')
+    ok('…a trainee sees hers', itemIds(await view('trainee', tonly)) === 'ct1')
   },
 
   // The rest of the stop's screen on the same dead link: the job's extras,

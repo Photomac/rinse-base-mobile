@@ -31,6 +31,7 @@ function check(name, got, want) {
   console.log(`${ok ? '✓' : '✗'}  ${name}${ok ? '' : ` — got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`}`)
 }
 const L = await import(join(repo, 'src/lib/leftToDo.ts'))
+const { countsTowardDone } = await import(join(repo, 'src/lib/traineeLines.ts'))
 const { translations } = await import(join(repo, 'src/lib/i18n.ts'))
 const read = p => readFileSync(join(repo, p), 'utf8')
 
@@ -68,6 +69,9 @@ const deps = (over = {}) => ({
   signoffs: {},
   notOwed: (id, required) => required && id === 'e4',
   questionType: i => i.question ?? null,
+  // What the screen passes (lib/traineeLines): trainee lines never count;
+  // scripts/test-trainee-lines.mjs checks rooms that have some.
+  countsLine: countsTowardDone,
   ...over,
 })
 
@@ -132,8 +136,8 @@ check('…and with the question answered too: nothing left', L.leftToDo(L.groupR
 const screen = read('src/screens/JobDetailScreen.tsx')
 check('the checklist card and the paused card read the same helpers (no second copy of the rule)',
   [screen.includes("const shown = groupRooms(roomsMeta, roomChecklist, evidence, defaultMode, EXTRA_TASKS_ROOM)"),
-   screen.includes("const stateOf = (g: any) => roomState(g, { checked, evidence, signoffs, notOwed, questionType })"),
-   screen.includes('groupRooms(roomsMeta, roomChecklist, evidence, defaultMode, EXTRA_TASKS_ROOM),\n                    { checked, evidence, signoffs, notOwed, questionType })'),
+   screen.includes("const stateOf = (g: any) => roomState(g, { checked, evidence, signoffs, notOwed, questionType, countsLine: countsTowardDone })"),
+   screen.includes('groupRooms(roomsMeta, roomChecklist, evidence, defaultMode, EXTRA_TASKS_ROOM),\n                    { checked, evidence, signoffs, notOwed, questionType, countsLine: countsTowardDone })'),
    /const doneTasks = tasks\.filter/.test(screen)],
   [true, true, true, false])
 check('the paused card asks the server why, with its parameter name, only while paused',
