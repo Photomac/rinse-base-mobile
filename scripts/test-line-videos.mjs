@@ -114,8 +114,8 @@ const card = read('src/lib/checklistCard.ts')
 const queue = read('src/lib/videoQueue.ts')
 check('what each line asks is its own read: video, question, answer, clips; only lines that ask for more than a tick',
   /lineVideosRead = \(jobId: string\): CacheRead => \(\{\s*key: `linevids:\$\{jobId\}`,\s*q: \(\) => supabase\.from\('job_checklist_items'\)\s*\.select\('id, video_mode, answer_type, flag_answer, answer, job_videos\(id, duration_seconds\), job_videos_on_the_way\(id, duration_seconds\)'\)\s*\.eq\('job_id', jobId\)\.or\('video_mode\.neq\.off,answer_type\.neq\.tick'\),/.test(reads))
-check('…so the line read the card has always made is untouched',
-  /checklistRowsRead[\s\S]{0,200}\.select\('id, room, task, sort_order, completed, photo_required, room_id, item_kind, level, result, issue_note'\)/.test(reads))
+check('…so the line read the card has always made is untouched (trainee_only joined it later: lib/traineeLines)',
+  /checklistRowsRead[\s\S]{0,200}\.select\('id, room, task, sort_order, completed, photo_required, room_id, item_kind, level, result, issue_note, trainee_only'\)/.test(reads))
 check('the card reads it with the others; answers given with no signal overlay it; a failed read is every line a tick',
   /readSoon\(lineVideosRead\(job\.id\), wait\)/.test(card) && /lineVids: r\[9\]\.data/.test(card)
   && /const asked = lineAskRows\(await overlayPending\('job_checklist_items', list\(p\.lineVids\), \(\) => false\)\)/.test(card)
@@ -146,7 +146,7 @@ check('Complete: a required question names itself as "Answer: …" among the req
 check('the recorder opens in line mode with the line', /if \(lineFor\) \{[\s\S]{0,400}?return <WalkthroughScreen job=\{job\} user=\{user\} defaultType="after" asked\s*line=\{\{ id: lineFor\.jobItemId,/.test(detail))
 check('Complete names the lines the gate says still need a clip, and opens the first',
   /const missing: VideoLineBlocker\[\] = !gateErr\s*\? videoLinesInBlockers\(blockers\)/.test(detail) && /alertVideoLinesNeeded\(left\); return/.test(detail))
-check('…with no answer, the phone\'s own copy', /: videoLinesMissing\(checklist, lineClipStates\(lineClipsServer, onPhone\)\)/.test(detail))
+check('…with no answer, the phone\'s own copy (its lines that count: lib/traineeLines)', /: videoLinesMissing\(countedLines\(checklist\), lineClipStates\(lineClipsServer, onPhone\)\)/.test(detail))
 check('…a clip on this phone the server hasn\'t heard of is still sending, not asked for again',
   /const left = missing\.filter\(b => !\(b\.checklist_item_id && lineClipOnPhone\(b\.checklist_item_id, onPhone\)\)\)/.test(detail))
 check('…ahead of the generic "can\'t be completed" (an older phone\'s answer to this code)',

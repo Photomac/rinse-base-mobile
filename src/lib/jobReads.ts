@@ -334,19 +334,23 @@ export function timeEntriesRead(jobId: string, userId: string, wholeJob: boolean
   }
 }
 
+/** The property's lines: the card's fallback for a clean that was never
+ *  seeded. trainee_only: the line is for trainees only (lib/traineeLines). */
 export const checklistTemplateRead = (addressId: string): CacheRead => ({
   key: `tmpl:${addressId}`,
   q: () => supabase.from('address_checklist_templates')
-    .select('id, room, title, sort_order, requires_photo')
+    .select('id, room, title, sort_order, requires_photo, trainee_only')
     .eq('address_id', addressId)
     .order('room').order('sort_order'),
 })
 
-/** The job's own checklist rows — the list the owner dashboard reads too. */
+/** The job's own checklist rows — the list the owner dashboard reads too.
+ *  trainee_only: the line is for trainees only (lib/traineeLines); the card
+ *  decides who sees it, so one saved copy serves every viewer. */
 export const checklistRowsRead = (jobId: string): CacheRead => ({
   key: `chkrows:${jobId}`,
   q: () => supabase.from('job_checklist_items')
-    .select('id, room, task, sort_order, completed, photo_required, room_id, item_kind, level, result, issue_note')
+    .select('id, room, task, sort_order, completed, photo_required, room_id, item_kind, level, result, issue_note, trainee_only')
     .eq('job_id', jobId)
     .order('room').order('sort_order'),
 })
