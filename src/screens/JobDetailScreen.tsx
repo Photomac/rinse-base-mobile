@@ -41,6 +41,7 @@ import { isLinenHome, showsLaundryCard } from '../lib/laundryCard'
 import { PAUSE_REASONS, pauseReasonLabel } from '../lib/pauseReason'
 import { CANT_FINISH_PAUSE_NOTE, UNFINISHED_REASONS, canMarkUnfinished, finishingAt, isPausedClean, pausedText } from '../lib/unfinishedReason'
 import { groupRooms, leftToDo, roomState } from '../lib/leftToDo'
+import { countedLines, countsTowardDone, isTraineeLine } from '../lib/traineeLines'
 import { captureRequiredPhoto, captureCheckFirstPhoto } from '../lib/requiredPhotoCapture'
 
 import { SLATE_DARK, GOLD, TEXT_MUTED } from '../lib/theme'
@@ -1678,6 +1679,17 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
     )
   }
 
+  // Under a trainee line's wording (lib/traineeLines): only trainees and the
+  // office get these lines, and the office sees them among the rest.
+  function traineeChip(item: any) {
+    if (!isTraineeLine(item)) return null
+    return (
+      <View style={styles.traineeChip}>
+        <Text style={styles.traineeChipText}>{t('trainee_line')}</Text>
+      </View>
+    )
+  }
+
   // A video line's record button, beside its photo button.
   function lineVideoButton(item: any) {
     const st = item.jobItemId ? lineClips[item.jobItemId] : undefined
@@ -1767,6 +1779,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
         <View style={{ flex: 1, gap: 6 }}>
           <View>
             <Text style={styles.checkLabel}>{item.labelKey ? t(item.labelKey) : tx(item.title)}</Text>
+            {traineeChip(item)}
             {item.level === 'required' && !answered && (
               <Text style={{ fontSize: 9, color: TEAL, fontWeight: '700', marginTop: 2 }}>{t('answer_required_short')}</Text>
             )}
@@ -2335,7 +2348,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
       const onPhone = await queuedJobVideos(job.id).catch((): QueuedJobVideo[] => [])
       const missing: VideoLineBlocker[] = !gateErr
         ? videoLinesInBlockers(blockers)
-        : videoLinesMissing(checklist, lineClipStates(lineClipsServer, onPhone))
+        : videoLinesMissing(countedLines(checklist), lineClipStates(lineClipsServer, onPhone))
           .map((i: any) => ({ checklist_item_id: i.jobItemId, room: i.room ?? null, task: i.title ?? null }))
       if (missing.length > 0) {
         const left = missing.filter(b => !(b.checklist_item_id && lineClipOnPhone(b.checklist_item_id, onPhone)))
@@ -2732,11 +2745,14 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
     setSaving(false)
   }
 
-  const completedCount = Object.values(checked).filter(Boolean).length
+  // Every count is of the lines that count toward done: a line for trainees
+  // only is a reminder, never part of a count or the bar (lib/traineeLines).
+  const countedChecklist = countedLines(checklist)
+  const completedCount = countedChecklist.filter(i => checked[i.id]).length
   // The room accordion's lines: none on a walkthrough clean (its card above has them).
   const roomChecklist = walkthroughJob ? [] : checklist
-  const allChecked = checklist.every(i => checked[i.id])
-  const progressPct = checklist.length ? Math.round((completedCount / checklist.length) * 100) : 0
+  const allChecked = countedChecklist.every(i => checked[i.id])
+  const progressPct = countedChecklist.length ? Math.round((completedCount / countedChecklist.length) * 100) : 0
 
   if (showMessages) return <MessagesScreen job={job} user={user} onBack={() => setShowMessages(false)} />
   if (showInventory) return <JobInventoryScreen job={job} user={user} focusRoomId={typeof showInventory === 'object' ? showInventory.roomId : undefined} onBack={() => setShowInventory(false)} />
@@ -3299,7 +3315,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
                 {(() => {
                   const left = leftToDo(
                     groupRooms(roomsMeta, roomChecklist, evidence, defaultMode, EXTRA_TASKS_ROOM),
-                    { checked, evidence, signoffs, notOwed, questionType })
+                    { checked, evidence, signoffs, notOwed, questionType, countsLine: countsTowardDone })
                   const reasonKey = handover?.reason ? UNFINISHED_REASONS.find(r => r.value === handover.reason)?.key : undefined
                   const why = [reasonKey ? t(reasonKey) : null, handover?.marked_by || null].filter(Boolean).join(' · ')
                   const hasChecklist = left.roomsTotal > 0
@@ -3396,20 +3412,27 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
               // the paused card's Left to do list reads exactly what this card
               // ticks green (CKS 11/18).
               const shown = groupRooms(roomsMeta, roomChecklist, evidence, defaultMode, EXTRA_TASKS_ROOM)
-              const stateOf = (g: any) => roomState(g, { checked, evidence, signoffs, notOwed, questionType })
+              const stateOf = (g: any) => roomState(g, { checked, evidence, signoffs, notOwed, questionType, countsLine: countsTowardDone })
 
-              const firstOpen = (shown.find(g => !stateOf(g).complete) || shown[0])?.key
-              const roomsDone = shown.filter(g => stateOf(g).complete).length
+              // The rooms that count: a room of trainee lines only is in no
+              // total (lib/leftToDo inTotals), as on a cleaner's phone.
+              const counting = shown.filter(g => stateOf(g).inTotals)
+              const firstOpen = (counting.find(g => !stateOf(g).complete) || shown[0])?.key
+              const roomsDone = counting.filter(g => stateOf(g).complete).length
+              // Trainee lines and nothing else: no count and no bar ("0/0").
+              const nothingCounts = counting.length === 0
 
               return (
                 <View>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                     <Text style={styles.sectionTitle}>{t('cleaning_checklist')}</Text>
-                    <Text style={{ fontSize: 13, fontWeight: '700', color: TEAL }}>
-                      {shown.length > 1 ? `${t('turnover_rooms_done')} ${roomsDone}/${shown.length}` : `${completedCount}/${roomChecklist.length}`}
-                    </Text>
+                    {!nothingCounts && (
+                      <Text style={{ fontSize: 13, fontWeight: '700', color: TEAL }}>
+                        {counting.length > 1 ? `${t('turnover_rooms_done')} ${roomsDone}/${counting.length}` : `${completedCount}/${countedLines(roomChecklist).length}`}
+                      </Text>
+                    )}
                   </View>
-                  <View style={styles.progressBg}><View style={[styles.progressFill, { width: `${progressPct}%` as any }]} /></View>
+                  {!nothingCounts && <View style={styles.progressBg}><View style={[styles.progressFill, { width: `${progressPct}%` as any }]} /></View>}
                   {loadingChecklist ? (
                     <ActivityIndicator color={TEAL} style={{ marginVertical: 20 }} />
                   ) : shown.map(g => {
@@ -3424,9 +3447,10 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
                           </Text>
                           {st.issues > 0 && <Text style={{ fontSize: 11, fontWeight: '800', color: '#DC2626' }}>⚠ {st.issues}</Text>}
                           <Text style={{ fontSize: 11, color: '#6B7280' }}>
-                            {g.mode === 'room_complete'
+                            {!st.inTotals ? ''
+                              : g.mode === 'room_complete'
                               ? (st.signed ? '✓' : '…')
-                              : `${st.doneTasks + st.answered}/${g.items.length}`}
+                              : `${st.doneTasks + st.answered}/${st.lines}`}
                             {st.req.total > 0 ? `  📷 ${st.req.done}/${st.req.total}` : ''}
                           </Text>
                           <Text style={{ color: '#9CA3AF' }}>{isOpen ? '▾' : '▸'}</Text>
@@ -3444,6 +3468,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
                                       <Text style={{ color: '#B45309', width: 16, textAlign: 'center' }}>◇</Text>
                                       <View style={{ flex: 1 }}>
                                         <Text style={styles.checkLabel}>{tx(item.title)}</Text>
+                                        {traineeChip(item)}
                                         {takesVideo(item) && lineVideoNote(item)}
                                         {item.result === 'issue' && item.issue_note && issueForId !== item.id && (
                                           <Text style={{ fontSize: 11, color: '#DC2626', marginTop: 1 }}>⚠ {item.issue_note}</Text>
@@ -3497,6 +3522,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
                                     <Text style={{ color: '#9CA3AF', width: 16, textAlign: 'center' }}>•</Text>
                                     <View style={{ flex: 1 }}>
                                       <Text style={styles.checkLabel}>{item.labelKey ? t(item.labelKey) : tx(item.title)}</Text>
+                                      {traineeChip(item)}
                                       {takesVideo(item) && lineVideoNote(item)}
                                     </View>
                                     {takesVideo(item) && lineVideoButton(item)}
@@ -3530,6 +3556,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
                                     </View>
                                     <View style={{ flex: 1 }}>
                                       <Text style={[styles.checkLabel, checked[item.id] && { color: '#9CA3AF', textDecorationLine: 'line-through' }]}>{item.labelKey ? t(item.labelKey) : tx(item.title)}</Text>
+                                      {traineeChip(item)}
                                       {item.requires_photo && !itemPhotos[item.id] && (
                                         <Text style={{ fontSize: 9, color: TEAL, fontWeight: '700', marginTop: 2 }}>{t('photo_required_short')}</Text>
                                       )}
@@ -3905,6 +3932,9 @@ const styles = StyleSheet.create({
   actionChip: { flex: 1, alignItems: 'center', paddingVertical: 8, paddingHorizontal: 2, borderRadius: 10, borderWidth: 1, borderColor: '#E5E7EB', backgroundColor: '#F9FAFB' },
   actionChipIcon: { fontSize: 17 },
   actionChipLabel: { fontSize: 10, fontWeight: '700', color: '#4B5563', marginTop: 2 },
+  // A checklist line for trainees only (traineeChip).
+  traineeChip: { alignSelf: 'flex-start', marginTop: 3, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 8, borderWidth: 1, borderColor: '#DDD6FE', backgroundColor: '#F5F3FF' },
+  traineeChipText: { fontSize: 9, fontWeight: '800', color: '#6D28D9' },
   photosBtn: { marginTop: 8, backgroundColor: '#F5F3FF', borderWidth: 1, borderColor: '#DDD6FE', borderRadius: 10, padding: 12, alignItems: 'center' },
   photosBtnText: { color: '#7C3AED', fontSize: 13, fontWeight: '700' },
   suppliesBtn: { marginTop: 8, backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#FCD34D', borderRadius: 10, padding: 12, alignItems: 'center' },

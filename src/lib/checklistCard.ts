@@ -39,6 +39,13 @@
 // only the clean's own five (rows, sign-offs, shots, item photos, line
 // answers). Opening the stop and coming back from Photos read everything, as
 // before, so an office edit shows the next time the crew opens it.
+//
+// Lines for trainees only (Ensura Clean, 2026-12-12; lib/traineeLines): every
+// line carries trainee_only from the reads, and viewOf drops the ones the
+// viewer's role doesn't see, here and nowhere else, after queued offline
+// writes are laid over the rows. The reads and the saved copies are the same
+// for every viewer; a reload after the office moves someone from Trainee to
+// Cleaner drops the lines.
 import { cachedRead, readSoon, type SoonRead } from './dataCache'
 import {
   checklistTemplateRead, checklistRowsRead, tenantSeedRead, roomsRead, roomSignoffsRead,
@@ -50,6 +57,7 @@ import { newestPerShot, queuedListNow, roomShotLists, roomShots, type QueuedList
 import { isWalkthroughJob } from './walkthrough'
 import { lastTripFailed } from './netFetch'
 import { reportClientError } from './errorReporter'
+import { linesForViewer } from './traineeLines'
 
 /** How long a read with a saved copy waits for the live answer. */
 export const CHECKLIST_WAIT = { ms: 3_000 }
@@ -90,7 +98,7 @@ type Parts = { tmpl: any; rows: any; rooms: any; signoffs: any; addrMode: any; t
 // runs with checklists off (tenants.default_checklist_seed = 'none'): an owner
 // who deliberately cleared every checklist must not have crews working an
 // invented list they can't see or edit.
-async function viewOf(p: Parts, job: any, hasProperty: boolean, defaults: any[],
+async function viewOf(p: Parts, job: any, role: string | null | undefined, hasProperty: boolean, defaults: any[],
   seed: () => Promise<{ data: any }>, queuedBefore: QueuedList): Promise<ChecklistView> {
   const tmpl = list(p.tmpl)
   // Queued offline ticks overlay the saved/live rows (rows are already scoped
@@ -106,12 +114,12 @@ async function viewOf(p: Parts, job: any, hasProperty: boolean, defaults: any[],
     // The job has its own rows: render them as-is, template or not.
     items = rows.map(r => {
       const a = asked.asks.get(r.id)
-      return { id: r.id, jobItemId: r.id, label: `${r.room} — ${r.task}`, room: r.room, title: r.task, requires_photo: r.photo_required || false, video_mode: a?.video_mode ?? 'off', answer_type: a?.answer_type ?? 'tick', answer: a?.answer ?? null, room_uid: r.room_id, item_kind: r.item_kind || 'task', level: r.level || 'guidance', result: r.result ?? null, issue_note: r.issue_note ?? null }
+      return { id: r.id, jobItemId: r.id, label: `${r.room} — ${r.task}`, room: r.room, title: r.task, requires_photo: r.photo_required || false, video_mode: a?.video_mode ?? 'off', answer_type: a?.answer_type ?? 'tick', answer: a?.answer ?? null, room_uid: r.room_id, item_kind: r.item_kind || 'task', level: r.level || 'guidance', result: r.result ?? null, issue_note: r.issue_note ?? null, trainee_only: r.trainee_only === true }
     })
     rows.forEach(r => { if (r.completed) checked[r.id] = true })
   } else if (tmpl.length > 0) {
     // Template exists but this job was never seeded: ticks upsert rows.
-    items = tmpl.map((item: any) => ({ id: item.id, label: `${item.room} — ${item.title}`, room: item.room, title: item.title, requires_photo: item.requires_photo || false }))
+    items = tmpl.map((item: any) => ({ id: item.id, label: `${item.room} — ${item.title}`, room: item.room, title: item.title, requires_photo: item.requires_photo || false, trainee_only: item.trainee_only === true }))
   } else {
     // No rows, no template. Companies that deliberately run without
     // checklists get an empty list; everyone else keeps the default.
@@ -123,6 +131,16 @@ async function viewOf(p: Parts, job: any, hasProperty: boolean, defaults: any[],
       if (t?.default_checklist_seed) seedMode = t.default_checklist_seed
     } catch { /* the default */ }
     items = seedMode === 'none' ? [] : defaults.map(d => ({ ...d }))
+  }
+  // The lines this viewer sees (lib/traineeLines): trainee lines only for
+  // trainees and the office. After the branch above, so a clean whose own
+  // rows are all trainee lines shows a cleaner nothing, never the template or
+  // the default list; and a hidden line's tick isn't in `checked` either.
+  const shown = linesForViewer(items, role)
+  if (shown.length !== items.length) {
+    const ids = new Set(shown.map(i => i.id))
+    for (const id of Object.keys(checked)) if (!ids.has(id)) delete checked[id]
+    items = shown
   }
   const view: ChecklistView = { items, checked, walkthrough: isWalkthroughJob(rows), lineClips: asked.server }
 
@@ -208,13 +226,13 @@ export async function readChecklist(job: any, user: any, addressId: string | nul
     tenMode: r[5].data, reqs: r[6].data, shots: r[7].data, photos: r[8].data, lineVids: r[9].data,
   })
   // The seed is read only for a job with no rows and no template.
-  const first = await viewOf(parts(reads), job, !!a, defaults, () => readSoon(tenantSeedRead(user.tenant_id), waitNow()), queuedBefore)
+  const first = await viewOf(parts(reads), job, user?.role, !!a, defaults, () => readSoon(tenantSeedRead(user.tenant_id), waitNow()), queuedBefore)
   const fresh = reads.some(r => r.late)
     ? (async () => {
         try {
           const settled = await Promise.all(reads.map(r => r.late ?? r))
           if (!reads.some((r, i) => r.late && !settled[i].fromCache)) return null
-          return await viewOf(parts(settled), job, !!a, defaults, () => cachedRead(tenantSeedRead(user.tenant_id)), queuedBefore)
+          return await viewOf(parts(settled), job, user?.role, !!a, defaults, () => cachedRead(tenantSeedRead(user.tenant_id)), queuedBefore)
         } catch { return null }
       })()
     : Promise.resolve(null)
