@@ -134,7 +134,8 @@ const EN_ROUTE_FROM = ['pending_approval', 'scheduled', 'en_route']
 // it up with zero extra plumbing. Rendered when the tenant pays a bonus for at
 // least one destination (user._laundryBonus > 0), or at a home whose linen the
 // company does, so bags dropped at the office reach the Linen board's dirty
-// shelf with no bonus set (lib/laundryCard).
+// shelf with no bonus set, unless the company turned that off
+// (user._crewLogLaundry; lib/laundryCard).
 const LAUNDRY_MODES = [
   { key: 'bags_taken_home' as const,    labelKey: 'laundry_bags_home' as const },
   { key: 'bags_onsite' as const,        labelKey: 'laundry_bags_onsite' as const },
@@ -3664,7 +3665,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
 
         {/* Take-home laundry — cleaner bags laundry on a clean and washes it at
             home for the per-bag bonus. Only shows when the tenant pays one. */}
-        {isStarted && !isTask && !isResidential && showsLaundryCard(user._laundryBonus, linenHome) && <TakeHomeLaundryCard job={job} user={user} bagColor={tx(bagColor)} readOnly={readOnly} paysBonus={user._laundryBonus > 0} />}
+        {isStarted && !isTask && !isResidential && showsLaundryCard(user._laundryBonus, linenHome, user._crewLogLaundry) && <TakeHomeLaundryCard job={job} user={user} bagColor={tx(bagColor)} readOnly={readOnly} paysBonus={user._laundryBonus > 0} />}
 
         {/* All laundry done on-site — one-tap flag, counted per crew on Payroll */}
         {isStarted && !isTask && !isResidential && (

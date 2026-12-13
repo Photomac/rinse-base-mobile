@@ -8,7 +8,8 @@
 // Runs the REAL src/lib/laundryCard.ts under Node's type stripping and checks:
 //   • a linen home: a Linens item with par_level > 0 (the Pull sheet's rule);
 //     anything else, or nothing read, is not;
-//   • the card: a bonus for any destination, or a linen home;
+//   • the card: a bonus for any destination, or a linen home unless the
+//     company turned the crew's laundry log off (tenants.crew_log_laundry);
 //   • the screen: the gate goes through showsLaundryCard, the home is read
 //     from the Supplies list's saved read (which the day pack keeps), and the
 //     card's hint names bonuses only when the company pays one;
@@ -43,13 +44,17 @@ check('other categories only, an empty list, or nothing read is not',
 // ── The card ─────────────────────────────────────────────────────────────────
 check('a bonus shows it anywhere', [L.showsLaundryCard(2, false), L.showsLaundryCard('1.5', false)], [true, true])
 check('a linen home shows it with no bonus', L.showsLaundryCard(0, true), true)
+check('the company turned the crew\'s log off: a linen home hides it, a bonus still shows it',
+  [L.showsLaundryCard(0, true, false), L.showsLaundryCard(2, true, false), L.showsLaundryCard(2, false, false)], [false, true, true])
+check('anything but false is on (unread, null, true)',
+  [L.showsLaundryCard(0, true, undefined), L.showsLaundryCard(0, true, null), L.showsLaundryCard(0, true, true)], [true, true, true])
 check('no bonus and not a linen home: hidden',
   [L.showsLaundryCard(0, false), L.showsLaundryCard(null, false), L.showsLaundryCard(undefined, false)], [false, false, false])
 
 // ── The screen ───────────────────────────────────────────────────────────────
 const detail = read('src/screens/JobDetailScreen.tsx')
 check('the gate goes through showsLaundryCard; residential and tasks still never',
-  has(detail, '{isStarted && !isTask && !isResidential && showsLaundryCard(user._laundryBonus, linenHome) && <TakeHomeLaundryCard job={job} user={user} bagColor={tx(bagColor)} readOnly={readOnly} paysBonus={user._laundryBonus > 0} />}'), true)
+  has(detail, '{isStarted && !isTask && !isResidential && showsLaundryCard(user._laundryBonus, linenHome, user._crewLogLaundry) && <TakeHomeLaundryCard job={job} user={user} bagColor={tx(bagColor)} readOnly={readOnly} paysBonus={user._laundryBonus > 0} />}'), true)
 check('no gate left on the bonus alone', has(detail, '&& user._laundryBonus > 0 && <TakeHomeLaundryCard'), false)
 check('the home is read from the Supplies list\'s saved read, a failed read is no',
   [has(detail, 'cachedRead(inventoryItemsRead(linenAddr))'), has(detail, '.then(r => setLinenHome(!r.error && isLinenHome(r.data)))')], [true, true])
@@ -60,6 +65,16 @@ const inv = reads.slice(reads.indexOf('export const inventoryItemsRead'), reads.
 check('the Supplies read still brings category and par_level',
   has(inv, ".select('id, item_name, category, par_level, unit, room_id, linen_item_type_id')"), true)
 check('the day pack keeps it for cleans', has(reads, 'reads.push(inventoryItemsRead(addrId),'), true)
+
+const app = read('App.tsx')
+check('the company switch is its own read, unread is yes, and it survives the saved profile', [
+  has(app, ".select('crew_log_laundry').eq('id', tenantId).maybeSingle()"),
+  has(app, "_crewLogLaundry: logLaundryErr ? true : (logLaundry as any)?.crew_log_laundry !== false,"),
+  has(app, "_crewLogLaundry: p._crewLogLaundry !== false,"),
+  has(app, "_laundryBonus: 0, _crewLogLaundry: true,"),
+], [true, true, true, true])
+check('the main company read does not name the new column (it would fail before the migration)',
+  /\.select\('crew_can_contact_client[^']*crew_log_laundry/.test(app), false)
 
 // ── Strings ──────────────────────────────────────────────────────────────────
 const i18n = read('src/lib/i18n.ts')
