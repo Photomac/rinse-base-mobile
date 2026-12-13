@@ -9,13 +9,23 @@ import { ti, localeFor } from '../lib/i18n'
 import { SLATE_DARK, GOLD } from '../lib/theme'
 import { currencySymbol } from '../lib/money'
 import { startTrip, stopTrip, getTripState, accumulate } from '../lib/mileageTracker'
+import { overlayPending, flushOutbox, onOutboxDrained } from '../lib/outbox'
+import { cachedQuery } from '../lib/dataCache'
+import { saveMileageTrip, type TripSaveResult } from '../lib/mileageSave'
 
 // A trip logged here is priced by the database at miles x the company's
 // mileage rate (stamp_mileage_log_pay, web 20261016175210), whatever this
 // screen sends, and refused above 500 miles. So the screen shows the company's
 // rate exactly, 0 included, and never a made-up one: until it loads, estimates
 // read "—" and saving fetches it first. (It used to start at a $0.70 IRS
-// fallback, which a trip saved before the rate loaded was priced at.)
+// fallback, which a trip saved before the rate loaded was priced at.) The rate
+// is kept on the phone (lib/dataCache), so with no signal it is the last one
+// this phone read; the database re-prices a crew member's trip when it lands.
+//
+// A trip saved with no signal is kept on the phone and sent when signal comes
+// back (lib/mileageSave, through lib/outbox). It used to be lost: Stop and
+// save had already cleared the GPS odometer when the insert failed, and
+// "please try again" had nothing left to try (Five Star, 2026-12-13).
 const MAX_TRIP_MILES = 500
 function rateOf(row: { mileage_rate?: unknown } | null | undefined): number | null {
   const raw = row?.mileage_rate
@@ -56,17 +66,33 @@ export function MileageScreen({ user, onBack }: { user: any; onBack?: () => void
   const timerRef = useRef<any>(null)
   const pollRef = useRef<any>(null)
   const [mileageRate, setMileageRate] = useState<number | null>(null)
+  // The last trip list the server gave (kept up when a reload has no signal),
+  // and which of the trips shown are still waiting on the phone to be sent.
+  const serverTrips = useRef<any[] | null>(null)
+  const [queuedIds, setQueuedIds] = useState<Set<string>>(new Set())
+
+  async function readRate(): Promise<number | null> {
+    const res = await cachedQuery(`mileageRate:${user.tenant_id}`,
+      supabase.from('tenants').select('mileage_rate').eq('id', user.tenant_id).single())
+    return rateOf(res.data)
+  }
 
   async function load() {
+    flushOutbox().catch(() => {})
     try {
-      const [tripsRes, tenantRes] = await Promise.all([
+      const [tripsRes, rate] = await Promise.all([
         supabase.from('mileage_logs').select('*')
           .eq('tenant_id', user.tenant_id).eq('user_id', user.id)
           .order('started_at', { ascending: false }).limit(50),
-        supabase.from('tenants').select('mileage_rate').eq('id', user.tenant_id).single()
+        readRate(),
       ])
-      setTrips(tripsRes.data ?? [])
-      const rate = rateOf(tenantRes.data)
+      if (!tripsRes.error) serverTrips.current = tripsRes.data ?? []
+      const base = serverTrips.current ?? []
+      const onServer = new Set(base.map(r => r.id))
+      const rows = await overlayPending('mileage_logs', base, v => v.user_id === user.id && v.tenant_id === user.tenant_id)
+      rows.sort((a, b) => (Date.parse(b.started_at) || 0) - (Date.parse(a.started_at) || 0))
+      setTrips(rows)
+      setQueuedIds(new Set(rows.filter(r => !onServer.has(r.id)).map(r => r.id)))
       if (rate != null) setMileageRate(rate)
     } catch (err) {
       console.warn('Failed to load mileage data:', err)
@@ -76,15 +102,23 @@ export function MileageScreen({ user, onBack }: { user: any; onBack?: () => void
   }
 
   useEffect(() => { load() }, [])
+  // Signal came back and the waiting trips went: show them as sent.
+  useEffect(() => onOutboxDrained(() => { load() }), [])
 
   // The company's rate for a save: the loaded one, else one more read (the
   // first may have failed on a weak signal). null = still unknown: don't save.
   async function ensureRate(): Promise<number | null> {
     if (mileageRate != null) return mileageRate
-    const { data } = await supabase.from('tenants').select('mileage_rate').eq('id', user.tenant_id).single()
-    const rate = rateOf(data)
+    const rate = await readRate()
     if (rate != null) setMileageRate(rate)
     return rate
+  }
+
+  // One trip: sent now, or kept on the phone until there's signal ('queued',
+  // which is saved as far as the crew member is concerned). 'failed' is a
+  // real answer from the server, not the signal.
+  function saveTrip(row: Record<string, any>): Promise<TripSaveResult> {
+    return saveMileageTrip(user, row)
   }
 
   // A trip may already be running (screen re-opened mid-drive, or the app was
@@ -184,17 +218,24 @@ export function MileageScreen({ user, onBack }: { user: any; onBack?: () => void
           text: t('submit_approval'),
           onPress: async () => {
             setSaving(true)
-            const { error } = await supabase.from('mileage_logs').insert({
-              tenant_id: user.tenant_id, user_id: user.id,
+            const result = await saveTrip({
               started_at: trip?.startedAt || trackingStart?.toISOString() || new Date().toISOString(),
               origin_label: 'GPS tracked', dest_label: 'GPS tracked',
               distance_miles: miles,
               reimbursement_amt: priceTrip(miles, rate),
-              purpose: trackingPurpose, notes: t('auto_tracked_gps'), flagged: false,
+              purpose: trackingPurpose, notes: t('auto_tracked_gps'),
             })
             setSaving(false)
-            if (error) { Alert.alert(t('error'), t('trip_save_failed')); return }
             setTrackingMiles(0)
+            if (result === 'failed') {
+              // The odometer is already cleared: the miles move to the manual
+              // form, so the trip isn't lost and can be sent again from there.
+              setForm(fm => ({ ...fm, from: 'GPS tracked', to: 'GPS tracked', miles: String(miles), purpose: trackingPurpose }))
+              setShowForm(true)
+              Alert.alert(t('error'), t('trip_save_failed') + '\n\n' + t('gps_trip_kept_in_form'))
+              return
+            }
+            if (result === 'queued') Alert.alert(t('trip_queued_title'), t('trip_queued_msg'))
             load()
           }
         }
@@ -210,17 +251,17 @@ export function MileageScreen({ user, onBack }: { user: any; onBack?: () => void
     setSaving(true)
     const rate = await ensureRate()
     if (rate == null) { setSaving(false); Alert.alert(t('error'), t('mileage_rate_unavailable')); return }
-    const { error } = await supabase.from('mileage_logs').insert({
-      tenant_id: user.tenant_id, user_id: user.id,
+    const result = await saveTrip({
       started_at: new Date(form.date + 'T08:00:00').toISOString(),
       origin_label: form.from.trim(), dest_label: form.to.trim(),
       distance_miles: miles, reimbursement_amt: priceTrip(miles, rate),
-      purpose: form.purpose, notes: form.notes.trim() || null, flagged: false,
+      purpose: form.purpose, notes: form.notes.trim() || null,
     })
     setSaving(false)
-    if (error) { Alert.alert(t('error'), t('mileage_save_failed')); return }
+    if (result === 'failed') { Alert.alert(t('error'), t('mileage_save_failed')); return }
     setForm({ date: new Date().toISOString().split('T')[0], from: '', to: '', miles: '', purpose: 'job_travel', notes: '' })
     setShowForm(false)
+    if (result === 'queued') Alert.alert(t('trip_queued_title'), t('trip_queued_msg'))
     load()
   }
 
@@ -340,10 +381,11 @@ export function MileageScreen({ user, onBack }: { user: any; onBack?: () => void
         ) : trips.map(trip => {
           const isApproved = !!trip.approved_at
           const isFlagged = !!trip.flagged
+          const isWaiting = queuedIds.has(trip.id)
           const isGPS = trip.notes?.includes('GPS')
           return (
             <View key={trip.id} style={styles.tripRow}>
-              <View style={[styles.dot, { backgroundColor: isApproved ? '#10B981' : isFlagged ? '#EF4444' : '#F59E0B' }]} />
+              <View style={[styles.dot, { backgroundColor: isApproved ? '#10B981' : isWaiting ? '#94A3B8' : isFlagged ? '#EF4444' : '#F59E0B' }]} />
               <View style={styles.tripInfo}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text style={styles.tripRoute} numberOfLines={1}>
@@ -355,9 +397,9 @@ export function MileageScreen({ user, onBack }: { user: any; onBack?: () => void
               <View style={styles.tripRight}>
                 <Text style={styles.tripMiles}>{Number(trip.distance_miles).toFixed(1)} mi</Text>
                 <Text style={[styles.tripAmt, isApproved && { color: '#10B981' }]}>{fmt$(Number(trip.reimbursement_amt))}</Text>
-                <View style={[styles.tripStatus, { backgroundColor: isApproved ? '#DCFCE7' : isFlagged ? '#FEE2E2' : '#FEF9C3' }]}>
-                  <Text style={[styles.tripStatusText, { color: isApproved ? '#15803D' : isFlagged ? '#DC2626' : '#854D0E' }]}>
-                    {isApproved ? '✓ ' + t('approved') : isFlagged ? '⚑ ' + t('flagged') : '• ' + t('pending')}
+                <View style={[styles.tripStatus, { backgroundColor: isApproved ? '#DCFCE7' : isWaiting ? '#E2E8F0' : isFlagged ? '#FEE2E2' : '#FEF9C3' }]}>
+                  <Text style={[styles.tripStatusText, { color: isApproved ? '#15803D' : isWaiting ? '#475569' : isFlagged ? '#DC2626' : '#854D0E' }]}>
+                    {isApproved ? '✓ ' + t('approved') : isWaiting ? '⏳ ' + t('trip_waiting_signal') : isFlagged ? '⚑ ' + t('flagged') : '• ' + t('pending')}
                   </Text>
                 </View>
               </View>
