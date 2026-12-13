@@ -86,9 +86,10 @@ type CompanySettings = {
   _multiMarket: boolean
   _currency: string | null
   _laundryBonus: number
+  _crewLogLaundry: boolean
 }
 const defaultSettings = (): CompanySettings => ({
-  _contact: { crewCanContactClient: false, dispatchPhone: null }, _companyTimeMode: 'per_job', _timeMode: 'per_job', _assignmentMode: 'default_crew', _tz: null, _multiMarket: false, _currency: null, _laundryBonus: 0,
+  _contact: { crewCanContactClient: false, dispatchPhone: null }, _companyTimeMode: 'per_job', _timeMode: 'per_job', _assignmentMode: 'default_crew', _tz: null, _multiMarket: false, _currency: null, _laundryBonus: 0, _crewLogLaundry: true,
 })
 const settingsFrom = (p: any): CompanySettings => ({
   _contact: p._contact ?? defaultSettings()._contact,
@@ -100,6 +101,7 @@ const settingsFrom = (p: any): CompanySettings => ({
   _multiMarket: p._multiMarket === true,
   _currency: p._currency ?? null,
   _laundryBonus: p._laundryBonus ?? 0,
+  _crewLogLaundry: p._crewLogLaundry !== false,
 })
 
 // Null when they couldn't be read (no signal, timeout) — never a guess.
@@ -117,6 +119,12 @@ async function companySettings(tenantId: string): Promise<CompanySettings | null
     if (ownerErr) return null
     dispatchPhone = owner?.phone || null
   }
+  // The Laundry card at linen homes (tenants.crew_log_laundry, web
+  // 20261213120000_linen_shelves). Its own read: before that migration the
+  // column doesn't exist, and the rest must still load. Unread is yes, what
+  // the app did before.
+  const { data: logLaundry, error: logLaundryErr } = await supabase.from('tenants')
+    .select('crew_log_laundry').eq('id', tenantId).maybeSingle()
   return {
     _contact: { crewCanContactClient: !!tenant?.crew_can_contact_client, dispatchPhone },
     // 'daily' → crew clock in once for the day (shift); 'per_job' (default) → per-clean timer.
@@ -141,6 +149,8 @@ async function companySettings(tenantId: string): Promise<CompanySettings | null
     _laundryBonus: Math.max(
       Number(tenant?.laundry_takehome_bonus || 0), Number(tenant?.laundry_onsite_bonus || 0),
       Number(tenant?.laundry_office_bonus || 0), Number(tenant?.laundry_laundromat_bonus || 0)),
+    // False → the Laundry card shows only where a bonus is paid (lib/laundryCard).
+    _crewLogLaundry: logLaundryErr ? true : (logLaundry as any)?.crew_log_laundry !== false,
   }
 }
 
