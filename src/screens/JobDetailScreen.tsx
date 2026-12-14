@@ -41,7 +41,7 @@ import { isLinenHome, showsLaundryCard } from '../lib/laundryCard'
 import { PAUSE_REASONS, pauseReasonLabel } from '../lib/pauseReason'
 import { CANT_FINISH_PAUSE_NOTE, UNFINISHED_REASONS, canMarkUnfinished, finishingAt, isPausedClean, pausedText } from '../lib/unfinishedReason'
 import { groupRooms, leftToDo, roomState } from '../lib/leftToDo'
-import { countedLines, countsTowardDone, isTraineeLine } from '../lib/traineeLines'
+import { asksForPhoto, countedLines, countsTowardDone, isTraineeLine } from '../lib/traineeLines'
 import { captureRequiredPhoto, captureCheckFirstPhoto } from '../lib/requiredPhotoCapture'
 
 import { SLATE_DARK, GOLD, TEXT_MUTED } from '../lib/theme'
@@ -1682,12 +1682,30 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
 
   // Under a trainee line's wording (lib/traineeLines): only trainees and the
   // office get these lines, and the office sees them among the rest.
+  // A trainee line that asks for a photo says so until one is taken.
   function traineeChip(item: any) {
     if (!isTraineeLine(item)) return null
+    const chip = <View style={styles.traineeChip}><Text style={styles.traineeChipText}>{t('trainee_line')}</Text></View>
+    if (!asksForPhoto(item) || itemPhotos[item.id] > 0) return chip
     return (
-      <View style={styles.traineeChip}>
-        <Text style={styles.traineeChipText}>{t('trainee_line')}</Text>
+      <View style={{ flexDirection: 'row', gap: 4 }}>
+        {chip}
+        <View style={styles.traineeChip}><Text style={styles.traineeChipText}>📷 {t('trainee_photo_asked')}</Text></View>
       </View>
+    )
+  }
+
+  // The photo button for a trainee line that asks for one, on the rows that
+  // have none of their own (a Check line, a room done as a whole). Never
+  // required: the photo never holds up Complete.
+  function askedPhotoButton(item: any) {
+    if (!asksForPhoto(item)) return null
+    return (
+      <TouchableOpacity accessibilityRole="button" accessibilityLabel={t('trainee_photo_asked')}
+        style={[styles.itemPhotoBtn, itemPhotos[item.id] > 0 && styles.itemPhotoBtnDone]}
+        onPress={() => { setActivePhotoItem(item); setShowPhotos(true) }}>
+        <Text style={styles.itemPhotoBtnText}>{itemPhotos[item.id] > 0 ? `📷 ${itemPhotos[item.id]}` : '📷'}</Text>
+      </TouchableOpacity>
     )
   }
 
@@ -3498,6 +3516,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
                                           </TouchableOpacity>
                                         )
                                       })}
+                                      {askedPhotoButton(item)}
                                       {takesVideo(item) && lineVideoButton(item)}
                                     </View>
                                     {issueForId === item.id && (
@@ -3526,6 +3545,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
                                       {traineeChip(item)}
                                       {takesVideo(item) && lineVideoNote(item)}
                                     </View>
+                                    {askedPhotoButton(item)}
                                     {takesVideo(item) && lineVideoButton(item)}
                                   </View>
                                 )
