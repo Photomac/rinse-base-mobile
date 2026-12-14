@@ -2970,16 +2970,24 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
               </Text>
             )
           })()}
-          {(!isTask || hasTaskLocation) && (
-          <TouchableOpacity onPress={() => {
+          {(!isTask || hasTaskLocation) && (() => {
             // The property's own read (pin, zip) over whatever the opening list
             // carried: lib/mapsLink.
             const url = mapsUrl(withPropertyLocation(addr, propMeta))
-            if (url) Linking.openURL(url).catch(() => {})
-          }}>
-            <Text style={styles.address}>📍 {[addr?.street, addr?.city].filter(Boolean).join(', ') || (addr || isAdminRole ? '' : hiddenAddressLabel(job, hiddenAddressText(t)))}</Text>
-          </TouchableOpacity>
-          )}
+            const where = [addr?.street, addr?.city].filter(Boolean).join(', ')
+            return (
+              <TouchableOpacity onPress={() => { if (url) Linking.openURL(url).catch(() => {}) }}
+                accessibilityRole={url ? 'link' : undefined}>
+                <Text style={styles.address}>
+                  📍 {where || (addr || isAdminRole ? '' : hiddenAddressLabel(job, hiddenAddressText(t)))}
+                  {/* Say the line opens Google Maps: crew new to the job didn't
+                      know to tap the address (iClean, 2026-12-14). Same words
+                      as the driver's stops (DriverStopsCard). */}
+                  {url && where ? <Text style={styles.addressDirections}>{`  ·  ${t('directions')} ›`}</Text> : null}
+                </Text>
+              </TouchableOpacity>
+            )
+          })()}
           {(propMeta?.bedrooms != null || propMeta?.bathrooms != null || propMeta?.sqft != null) && (
             <Text style={styles.propSpecs}>
               🏠 {[
@@ -3937,6 +3945,7 @@ const styles = StyleSheet.create({
   editBtn: { alignSelf: 'flex-start', borderWidth: 1.5, borderColor: TEAL, borderRadius: 10, paddingVertical: 7, paddingHorizontal: 12, marginBottom: 8 },
   editBtnText: { color: SLATE_DARK, fontSize: 13, fontWeight: '800' },
   address: { fontSize: 13, color: TEAL, marginBottom: 14, fontWeight: '500' },
+  addressDirections: { fontWeight: '700' },
   propSpecs: { fontSize: 14, color: '#374151', fontWeight: '700', marginTop: -8, marginBottom: 14 },
   infoRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 10, padding: 10, backgroundColor: '#F9FAFB', borderRadius: 10 },
   infoIcon: { fontSize: 18 },
