@@ -216,6 +216,20 @@ check('Report an issue keeps its scroll target',
 check('the room buttons still scroll to it', has(detail, 'scrollRef.current?.scrollTo({ y: Math.max(0, incidentY.current - 12), animated: true })'), true)
 
 check('the card shows on the gate it always had', has(detail, 'const stayShows = isStarted && !isTask && !isResidential'), true)
+// CKS, Catherine 2026-12-14: "A laundry pick up is just picking up laundry; there is nothing to rate."
+check('never on a laundry pickup: the card, the asks and Start\'s Arrival recorder',
+  [has(detail, "const laundryPickup = isLaundryPickup(job.job_type, job.service_types?.name, job.client_addresses?.nickname)"),
+   has(detail, 'const stayShows = isStarted && !isTask && !isResidential && !laundryPickup'),
+   has(detail, 'const ratesAtArrival = rateAtArrival && videoEnabled && !isTask && !isResidential && !laundryPickup'),
+   has(detail, "import { isLaundryPickup } from '../lib/pickupBags'")], [true, true, true, true])
+{
+  const pb = readFileSync(join(repo, 'src/lib/pickupBags.ts'), 'utf8')
+  const re = new RegExp(pb.match(/const PICKUP_NAME = \/(.+)\/i/)[1], 'i')
+  const pickup = (type, svc, prop) => type === 'laundry_run' || re.test(svc ?? '') || re.test(prop ?? '')
+  check('CKS\'s LAUNDRY PICKUP service and OFFICE LAUNDRY P/UP home read as pickups; a turnover does not',
+    [pickup('clean', 'LAUNDRY PICKUP', 'X'), pickup('clean', 'STANDARD TURNOVER', 'OFFICE LAUNDRY P/UP'), pickup('clean', 'STANDARD TURNOVER', '4TH ST.'), pickup('clean', 'Property Prep--Arrival', 'EAGLE MAIN')],
+    [true, true, false, false])
+}
 check('one rating for the card and the ask', [has(detail, 'const stay = useStayRating(job, user, stayShows)'), has(body, '{stayShows && <StayRatingCard stay={stay} readOnly={readOnly}'), has(detail, '<StayAskModal visible={stayAskOpen} stay={stay}')], [true, true, true])
 check('the card reads nothing until it shows', has(card, 'if (!enabled) return'), true)
 check('one save, through the outbox (no live-only write left in the card)',
