@@ -283,6 +283,7 @@ export const translations = {
     photo_required_short: 'Photo required',
     // A checklist line only trainees (and the office) see: the chip under it (lib/traineeLines)
     trainee_line: 'Trainee',
+    trainee_photo_asked: 'Photo asked',
     select_reason: 'Please select a reason',
     photo_required_alert: 'Photo required',
     add_after_photo_msg: 'Please add at least one after photo before completing this job.',
@@ -1655,6 +1656,7 @@ export const translations = {
     pinch_zoom_hint: 'Pellizca para acercar · toca dos veces',
     photo_required_short: 'Foto requerida',
     trainee_line: 'Aprendiz',
+    trainee_photo_asked: 'Foto pedida',
     select_reason: 'Por favor selecciona una razón',
     photo_required_alert: 'Foto requerida',
     add_after_photo_msg: 'Agrega al menos una foto de "después" antes de completar el trabajo.',
@@ -2997,6 +2999,7 @@ export const translations = {
     pinch_zoom_hint: 'Belisque para dar zoom · toque duas vezes',
     photo_required_short: 'Foto obrigatória',
     trainee_line: 'Aprendiz',
+    trainee_photo_asked: 'Foto pedida',
     select_reason: 'Selecione um motivo',
     photo_required_alert: 'Foto obrigatória',
     add_after_photo_msg: 'Adicione pelo menos uma foto de "depois" antes de concluir este serviço.',

@@ -143,7 +143,7 @@ check('…and so are the property\'s lines (the fallback for a clean never seede
 
 const card = read('src/lib/checklistCard.ts')
 check('the card carries the flag onto each line, from the rows and from the property\'s lines',
-  [card.includes('trainee_only: r.trainee_only === true }'), card.includes('trainee_only: item.trainee_only === true }))')], [true, true])
+  [card.includes('trainee_only: r.trainee_only === true, photo_asked: '), card.includes('trainee_only: item.trainee_only === true }))')], [true, true])
 const filterAt = card.indexOf('const shown = linesForViewer(items, role)')
 check('…and drops what the viewer\'s role doesn\'t see in ONE place, after queued writes are laid over and after the fallbacks',
   [filterAt > card.indexOf("const rows = await overlayPending('job_checklist_items'"), filterAt > card.indexOf('defaults.map(d => ({ ...d }))'),
@@ -198,6 +198,37 @@ try {
   rmSync(work, { recursive: true, force: true })
 }
 check('the chip says Trainee / Aprendiz / Aprendiz', ['en', 'es', 'pt'].map(l => translations[l].trainee_line), ['Trainee', 'Aprendiz', 'Aprendiz'])
+
+// ── A trainee line that asks for a photo (Ensura Clean, 2026-12-13) ────────
+check('only a trainee line with photo_asked = true asks for a photo',
+  [{ trainee_only: true, photo_asked: true }, { trainee_only: true, photo_asked: false }, { trainee_only: true },
+   { trainee_only: false, photo_asked: true }, { photo_asked: true }, { trainee_only: true, photo_asked: 'true' }, null].map(T.asksForPhoto),
+  [true, false, false, false, false, false, false])
+check('a photo from a trainee line or a walkthrough line starts hidden from the client; any other line\'s, or no line\'s, shown',
+  [{ trainee_only: true }, { trainee_only: true, photo_asked: true }, { walkthrough: true }, { trainee_only: false }, {}, null, undefined].map(T.photoStartsVisibleToClient),
+  [false, false, false, true, true, true, true])
+check('the ask is its own read of the clean\'s rows (a server without the column: none ask)',
+  /photoAskRead = \(jobId: string\): CacheRead => \(\{\s*key: `photoask:\$\{jobId\}`,\s*q: \(\) => supabase\.from\('job_checklist_items'\)\s*\.select\('id'\)\s*\.eq\('job_id', jobId\)\.eq\('photo_asked', true\),/.test(reads), true)
+check('…in the day pack for cleans, and pruned with its clean',
+  [reads.includes('...(!isTask ? [photoAskRead(job.id)] : []),'), /'linevids',\s*\/\/ lib\/traineeLines: the clean's trainee lines that ask for a photo\s*'photoask',/.test(reads)], [true, true])
+check('the card reads it beside the rows and marks only trainee lines that ask',
+  [card.includes('readSoon(photoAskRead(job.id), wait),'), card.includes('photoAsks: r[10].data,'),
+   card.includes("const photoAsked = new Set(list(p.photoAsks).map((r: any) => r?.id))"),
+   card.includes('photo_asked: r.trainee_only === true && photoAsked.has(r.id) }')], [true, true, true, true])
+check('the screen says Photo asked under the line until a photo is taken',
+  /function traineeChip\(item: any\) \{[\s\S]{0,300}if \(!asksForPhoto\(item\) \|\| itemPhotos\[item\.id\] > 0\) return chip[\s\S]{0,250}t\('trainee_photo_asked'\)/.test(screen), true)
+check('…and a Check line or a room done as a whole gets a photo button when it asks (a Do line and a question have one)',
+  (screen.match(/\{askedPhotoButton\(item\)\}/g) ?? []).length, 2)
+check('…a button that never blocks: no requires_photo, no alert, just the photo screen',
+  /function askedPhotoButton\(item: any\) \{\s*if \(!asksForPhoto\(item\)\) return null[\s\S]{0,400}onPress=\{\(\) => \{ setActivePhotoItem\(item\); setShowPhotos\(true\) \}\}/.test(screen)
+  && !/function askedPhotoButton[\s\S]{0,600}requires_photo/.test(screen), true)
+const photosScreen = read('src/screens/JobPhotosScreen.tsx')
+check('the photo screen starts a trainee line\'s photo hidden from the client (the crew member can still show it)',
+  [photosScreen.includes('const [visibleToClient, setVisibleToClient] = useState(photoStartsVisibleToClient(preselectedItem))'),
+   photosScreen.includes('setVisibleToClient(')], [true, true])
+check('nothing on the phone but the reads, the card and lib/traineeLines names photo_asked (nothing writes it)',
+  files.filter(f => /\bphoto_asked\b/.test(read(f))).sort(), ['src/lib/checklistCard.ts', 'src/lib/jobReads.ts', 'src/lib/traineeLines.ts'])
+check('the ask says Photo asked / Foto pedida / Foto pedida', ['en', 'es', 'pt'].map(l => translations[l].trainee_photo_asked), ['Photo asked', 'Foto pedida', 'Foto pedida'])
 
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)

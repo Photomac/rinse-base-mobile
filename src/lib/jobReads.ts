@@ -369,6 +369,17 @@ export const lineVideosRead = (jobId: string): CacheRead => ({
     .eq('job_id', jobId).or('video_mode.neq.off,answer_type.neq.tick'),
 })
 
+/** The clean's trainee lines that ask for a photo (lib/traineeLines; rinse-base-app
+ *  migration 20261214024426_trainee_line_photo_ask). Its own read: before that
+ *  migration the server refuses it (no such column), and the card reads a
+ *  failed read as no line asking, so nothing changes until it applies. */
+export const photoAskRead = (jobId: string): CacheRead => ({
+  key: `photoask:${jobId}`,
+  q: () => supabase.from('job_checklist_items')
+    .select('id')
+    .eq('job_id', jobId).eq('photo_asked', true),
+})
+
 export const tenantSeedRead = (tenantId: string): CacheRead => ({
   key: `tenseed:${tenantId}`,
   q: () => tenantColumns(tenantId, ['default_checklist_seed']),
@@ -867,6 +878,8 @@ const JOB_KEYS = new Set(['cilsite', 'chkrows', 'jobmeta', 'crew', 'crewclock', 
   'srphotos',
   // lib/lineVideos: the clean's lines that ask for a clip or a question, with their clips and answers
   'linevids',
+  // lib/traineeLines: the clean's trainee lines that ask for a photo
+  'photoask',
   // lib/arrivalPrep: the arrival prep this clean hangs off, with its photos
   'arrprep',
   // lib/crewNote: "Got it" remembered on this device (dataCache:crewNoteAck:<job>:<user>)
@@ -915,6 +928,8 @@ export function jobPackReads(job: any, user: any): PackRead[] {
     // Lines that ask for a clip or a question, and the crew's answers (the
     // record button, the answer controls, and Complete with no signal).
     ...(!isTask ? [lineVideosRead(job.id)] : []),
+    // Trainee lines that ask for a photo (the ask and its photo button with no signal).
+    ...(!isTask ? [photoAskRead(job.id)] : []),
     tenantSeedRead(user.tenant_id),
     ...(addrId ? [
       roomsRead(addrId), roomSignoffsRead(job.id), addressModeRead(addrId),

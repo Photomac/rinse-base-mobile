@@ -49,7 +49,7 @@
 import { cachedRead, readSoon, type SoonRead } from './dataCache'
 import {
   checklistTemplateRead, checklistRowsRead, tenantSeedRead, roomsRead, roomSignoffsRead,
-  addressModeRead, tenantModeRead, photoRequirementsRead, requirementShotsRead, itemPhotosRead, lineVideosRead,
+  addressModeRead, tenantModeRead, photoRequirementsRead, requirementShotsRead, itemPhotosRead, lineVideosRead, photoAskRead,
 } from './jobReads'
 import { lineAskRows, type LineClipState } from './lineVideos'
 import { overlayPending } from './outbox'
@@ -87,7 +87,7 @@ export interface ChecklistView {
 const list = (x: any): any[] => (Array.isArray(x) ? x : [])
 const NONE: SoonRead = { data: null, error: null, fromCache: false, late: null }
 
-type Parts = { tmpl: any; rows: any; rooms: any; signoffs: any; addrMode: any; tenMode: any; reqs: any; shots: any; photos: any; lineVids: any }
+type Parts = { tmpl: any; rows: any; rooms: any; signoffs: any; addrMode: any; tenMode: any; reqs: any; shots: any; photos: any; lineVids: any; photoAsks: any }
 
 // The job's own checklist rows (seeded at job creation) are the shared source
 // of truth with the owner dashboard: both sides must read the same rows and
@@ -110,11 +110,13 @@ async function viewOf(p: Parts, job: any, role: string | null | undefined, hasPr
   // without the columns (or a failed read) leaves the list exactly as it was.
   // Answers given with no signal overlay it, as ticks overlay the rows.
   const asked = lineAskRows(await overlayPending('job_checklist_items', list(p.lineVids), () => false))
+  // Trainee lines that ask for a photo: their own read too (a failed read: none ask).
+  const photoAsked = new Set(list(p.photoAsks).map((r: any) => r?.id))
   if (rows.length > 0) {
     // The job has its own rows: render them as-is, template or not.
     items = rows.map(r => {
       const a = asked.asks.get(r.id)
-      return { id: r.id, jobItemId: r.id, label: `${r.room} — ${r.task}`, room: r.room, title: r.task, requires_photo: r.photo_required || false, video_mode: a?.video_mode ?? 'off', answer_type: a?.answer_type ?? 'tick', answer: a?.answer ?? null, room_uid: r.room_id, item_kind: r.item_kind || 'task', level: r.level || 'guidance', result: r.result ?? null, issue_note: r.issue_note ?? null, trainee_only: r.trainee_only === true }
+      return { id: r.id, jobItemId: r.id, label: `${r.room} — ${r.task}`, room: r.room, title: r.task, requires_photo: r.photo_required || false, video_mode: a?.video_mode ?? 'off', answer_type: a?.answer_type ?? 'tick', answer: a?.answer ?? null, room_uid: r.room_id, item_kind: r.item_kind || 'task', level: r.level || 'guidance', result: r.result ?? null, issue_note: r.issue_note ?? null, trainee_only: r.trainee_only === true, photo_asked: r.trainee_only === true && photoAsked.has(r.id) }
     })
     rows.forEach(r => { if (r.completed) checked[r.id] = true })
   } else if (tmpl.length > 0) {
@@ -220,10 +222,11 @@ export async function readChecklist(job: any, user: any, addressId: string | nul
     a ? readSoon(requirementShotsRead(job.id), wait) : NONE,
     readSoon(itemPhotosRead(job.id), wait),
     readSoon(lineVideosRead(job.id), wait),
+    readSoon(photoAskRead(job.id), wait),
   ])
   const parts = (r: { data: any }[]): Parts => ({
     tmpl: r[0].data, rows: r[1].data, rooms: r[2].data, signoffs: r[3].data, addrMode: r[4].data,
-    tenMode: r[5].data, reqs: r[6].data, shots: r[7].data, photos: r[8].data, lineVids: r[9].data,
+    tenMode: r[5].data, reqs: r[6].data, shots: r[7].data, photos: r[8].data, lineVids: r[9].data, photoAsks: r[10].data,
   })
   // The seed is read only for a job with no rows and no template.
   const first = await viewOf(parts(reads), job, user?.role, !!a, defaults, () => readSoon(tenantSeedRead(user.tenant_id), waitNow()), queuedBefore)
