@@ -15,6 +15,7 @@ import { useLang } from '../contexts/LangContext'
 import { ti } from '../lib/i18n'
 import { useMachineTranslation } from '../lib/machineTranslate'
 import { checklistPhotoNote } from '../lib/photoCaption'
+import { photoStartsVisibleToClient } from '../lib/traineeLines'
 import { launchCameraFor } from '../lib/cameraRecovery'
 import { PhotoViewer, ViewerPhoto } from '../components/PhotoViewer'
 
@@ -65,8 +66,9 @@ export function JobPhotosScreen({ job, user, onBack, preselectedItem, requiredOu
   const [caption, setCaption] = useState<string | null>(preselectedItem?.title ? null : '')
   // An inspection walkthrough line's photo is a finding for the office and the
   // crew, not the client: hidden unless the inspector turns it on (a clean
-  // booked as the inspection service shows in the client portal).
-  const [visibleToClient, setVisibleToClient] = useState(!preselectedItem?.walkthrough)
+  // booked as the inspection service shows in the client portal). So is a
+  // trainee line's: it is for a lead or the office to check (lib/traineeLines).
+  const [visibleToClient, setVisibleToClient] = useState(photoStartsVisibleToClient(preselectedItem))
   const [pending, setPending] = useState<PendingStatus>({ count: 0, serverRejected: 0, lastServerError: null })
   // An upload pass is running: the banner says "uploading", not "waiting".
   const [queueActive, setQueueActive] = useState(photoQueueActive())

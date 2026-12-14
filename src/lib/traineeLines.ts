@@ -18,6 +18,16 @@
 // green tick, "Left to do", or a check made at Complete. Ticking or answering
 // one writes exactly what any line writes.
 //
+// A trainee line can also ask for a photo (Ensura Clean, 2026-12-13;
+// job_checklist_items.photo_asked, rinse-base-app migration
+// 20261214024426_trainee_line_photo_ask), so a lead or the office can look at
+// the trainee's fridge or toilet during probation. Still a reminder: the ask
+// never blocks Complete (the server's completion gate never reads it, and a
+// trainee line is never photo_required), only the office turns it on, and the
+// server drops the ask from any line not marked for trainees. A photo taken
+// from any trainee line starts out hidden from the client, like an inspection
+// finding; the crew member can still switch it on.
+//
 // Pure (no React, no Supabase, no imports) so scripts/test-trainee-lines.mjs
 // runs it as is. The office roles are jobScope's OFFICE_ROLES; that test holds
 // the two lists together.
@@ -50,4 +60,18 @@ export function countsTowardDone(item: any): boolean {
 /** The lines that count toward done (every done/total, progress and check). */
 export function countedLines<T>(items: T[]): T[] {
   return items.filter(countsTowardDone)
+}
+
+/** Does this trainee line ask for a photo? Only a trainee line with an
+ *  explicit photo_asked = true does (a row read before the column never asks). */
+export function asksForPhoto(item: any): boolean {
+  return isTraineeLine(item) && item?.photo_asked === true
+}
+
+/** Does a photo taken from this checklist line start out shown to the client?
+ *  Not from an inspection walkthrough line (a finding for the office) and not
+ *  from a trainee line (for a lead or the office to check); every other line's
+ *  does, as before. No line: a job photo, shown. */
+export function photoStartsVisibleToClient(item: any): boolean {
+  return !item?.walkthrough && !isTraineeLine(item)
 }
