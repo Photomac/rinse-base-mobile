@@ -29,6 +29,7 @@ import { InspectionResultCard } from '../components/InspectionResultCard'
 import { CarriedLinesCard } from '../components/CarriedLinesCard'
 import { ArrivalPrepCard } from '../components/ArrivalPrepCard'
 import { PickupBagsCard } from '../components/PickupBagsCard'
+import { isLaundryPickup } from '../lib/pickupBags'
 import { CrewNoteBanner, CrewNoteModal } from '../components/CrewNoteModal'
 import { CheckFirstCard, CheckFirstModal, type CheckFirstView } from '../components/CheckFirst'
 import { JobClock } from '../components/JobClock'
@@ -607,8 +608,12 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
   // "How did the guests leave it?" (StayRatingCard): STR/PM cleans, once
   // started. The card and the ask (at Complete, and right after a Finished
   // walkthrough video is saved) pick and save the same rating (lib/stayAsk.ts
-  // has the rules).
-  const stayShows = isStarted && !isTask && !isResidential
+  // has the rules). Never on a laundry pickup (CKS, Catherine 2026-12-14: "A
+  // laundry pick up is just picking up laundry; there is nothing to rate"):
+  // a job whose service or property is named for one, as the bag list reads
+  // it (lib/pickupBags). A laundry run is a task already.
+  const laundryPickup = isLaundryPickup(job.job_type, job.service_types?.name, job.client_addresses?.nickname)
+  const stayShows = isStarted && !isTask && !isResidential && !laundryPickup
   const stay = useStayRating(job, user, stayShows)
   // The ask is open: at Complete ('complete', completeJob waits on
   // stayAnswer), after a Finished video ('video', nothing waits), or at
@@ -618,8 +623,10 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
   // 'arrival': the Arrival video was saved (false: Start's recorder was left without one).
   const [stayAskVideoSaved, setStayAskVideoSaved] = useState(true)
   // Rates at arrival here: the company's switch, with videos on, on a clean
-  // that has the rating card (STR/PM, not a task).
-  const ratesAtArrival = rateAtArrival && videoEnabled && !isTask && !isResidential
+  // that has the rating card (STR/PM, not a task, not a laundry pickup). On a
+  // pickup Start doesn't open the Arrival recorder either: it opens it for the
+  // rating. The company's own "arrival video required" question still asks.
+  const ratesAtArrival = rateAtArrival && videoEnabled && !isTask && !isResidential && !laundryPickup
   const stayAnswer = useRef<((go: boolean) => void) | null>(null)
   // What the crew answered, handed over once the sheet has gone (stayAskGone).
   const stayGo = useRef<boolean | null>(null)
