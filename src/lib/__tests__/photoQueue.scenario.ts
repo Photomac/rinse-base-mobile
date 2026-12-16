@@ -7,8 +7,9 @@
 // matter are a lost photo and a photo saved twice.
 import { createHash, randomBytes } from 'node:crypto'
 import {
-  enqueuePhoto, flushQueue, pendingStatus, queuedJobPhotos, onPhotoQueueChange, photoQueueActive,
+  enqueuePhoto, flushQueue, pendingStatus, queuedJobPhotos, onPhotoQueueChange, photoQueueActive, setThumbnailMaker,
 } from '../photoQueue'
+import { thumbStorageName, storedThumbUrl, thumbSources } from '../thumbUrl'
 import {
   net, files, fileBytes, bytesOf, unreadable, fsReads, rawQueue, setRawQueue, reported, release, MockFormData, fetchMock,
 } from './photoQueue.mocks'
@@ -419,6 +420,126 @@ function reset() {
   net.selectFails = false
   await flushQueue({ force: true })
   ok('…the next try finds the row: 1 upload, 1 row', net.attempts.length === 1 && net.rows.length === 1 && rawQueue().length === 0)
+
+  // ── Each photo's small copy goes up beside it, before its row ───────────
+  // (lib/photoThumbnail on a phone; a stand-in here that writes a file.)
+  const made: string[] = []
+  const discarded: string[] = []
+  let makeNone = false
+  let makeSlowly = false
+  setThumbnailMaker({
+    async make(localUri) {
+      made.push(localUri)
+      if (makeNone) return null
+      const t = `file:///app/NEW/Library/Caches/ImageManipulator/${made.length}.jpg`
+      if (makeSlowly) await settle(400)
+      files.add(t)
+      fileBytes.set(t, new Uint8Array([0xff, 0xd8, made.length]))
+      return t
+    },
+    async discard(uri) { discarded.push(uri); files.delete(uri) },
+  })
+  // Rows written when each small copy reached the server.
+  let rowsAtCopy: number[] = []
+  ;(globalThis as any).fetch = (url: string, init: any) => {
+    if (url.includes('/thumbs/') && init?.method !== 'HEAD') rowsAtCopy.push(net.rows.length)
+    return fetchMock(url, init)
+  }
+  const resetCopies = () => { made.length = 0; discarded.length = 0; makeNone = false; makeSlowly = false; rowsAtCopy = [] }
+
+  reset(); resetCopies()
+  await enqueuePhoto({ ...base, uri: shot() })
+  const [withCopy] = rawQueue()
+  const copyName = thumbStorageName(withCopy.fileName)
+  const rCopy = await flushQueue()
+  ok('the copy is named beside the photo: <tenant>/<job>/thumbs/<file>',
+    copyName === `T/J1/thumbs/${withCopy.fileName.split('/')[2]}`)
+  ok('…and goes up right after the photo', net.uploads.length === 2 && net.uploads[0] === withCopy.fileName && net.uploads[1] === copyName)
+  ok('…made from the photo on the phone', made.length === 1 && made[0] === withCopy.localUri)
+  ok('…before the photo\'s row is written (nobody sees the photo before its copy)', rowsAtCopy.length === 1 && rowsAtCopy[0] === 0 && net.rows.length === 1)
+  ok('…its file deleted from the phone afterwards', discarded.length === 1 && !files.has(discarded[0]))
+  ok('…and the photo counts once: 1 uploaded, 1 row, entry gone, photo file deleted',
+    rCopy.uploaded === 1 && net.inserts.length === 1 && rawQueue().length === 0 && !files.has(withCopy.localUri))
+  ok('…the row is the photo\'s, not the copy\'s', net.rows[0].photo_url === `https://cdn.test/job-photos/${withCopy.fileName}`)
+
+  // A build without the resizer (or a photo it can't read): just the photo.
+  reset(); resetCopies(); makeNone = true
+  await enqueuePhoto({ ...base, uri: shot() })
+  await flushQueue()
+  ok('no copy made: one upload, one row, as before', made.length === 1 && net.uploads.length === 1 && net.rows.length === 1 && rawQueue().length === 0)
+
+  // No signal: no copy is made for a photo that didn't go.
+  reset(); resetCopies(); net.offline = true
+  await enqueuePhoto({ ...base, uri: shot() })
+  await flushQueue()
+  ok('no signal: no copy made for a photo still waiting', made.length === 0 && rawQueue().length === 1)
+  net.offline = false
+  await flushQueue()
+  ok('…signal back: photo, then its copy, then the row', made.length === 1 && net.uploads.length === 2 && net.rows.length === 1 && rawQueue().length === 0)
+
+  // The row's answer was lost: the next try doesn't make or send the copy again.
+  reset(); resetCopies()
+  await enqueuePhoto({ ...base, uri: shot() })
+  net.loseInsertAnswer = true
+  await flushQueue()
+  await flushQueue()
+  ok('row answer lost: one copy made and sent, one row', made.length === 1 && net.uploads.length === 2 && net.rows.length === 1 && rawQueue().length === 0)
+
+  // Storage refuses the copy: the photo is saved anyway; told once a run.
+  reset(); resetCopies()
+  await enqueuePhoto({ ...base, uri: shot() })
+  await enqueuePhoto({ ...base, uri: shot() })
+  for (const e of rawQueue()) net.storage.set(thumbStorageName(e.fileName)!, { owner: 'B', bytes: new Uint8Array([1]) })
+  const rRefused = await flushQueue()
+  ok('copy refused: both photos saved, entries gone', rRefused.uploaded === 2 && net.rows.length === 2 && rawQueue().length === 0)
+  ok('…the refusal told once, naming the copy', reported.length === 1 && /small copy/.test(reported[0]))
+  ok('…and the copies\' files deleted', discarded.length === 2 && discarded.every(u => !files.has(u)))
+
+  // The copy hangs: the photo's row waits only the copy's short limit.
+  reset(); resetCopies()
+  await enqueuePhoto({ ...base, uri: shot() })
+  net.slow.add(thumbStorageName(rawQueue()[0].fileName)!)
+  const tHang = Date.now()
+  await flushQueue()
+  ok('copy hangs: the photo is saved after the copy\'s limit, entry gone',
+    net.rows.length === 1 && rawQueue().length === 0 && Date.now() - tHang < 2000)
+  ok('…its file deleted', discarded.length === 1 && !files.has(discarded[0]))
+
+  // Making the copy takes too long: the row doesn't wait for it, and the
+  // copy that comes late is deleted unsent.
+  reset(); resetCopies(); makeSlowly = true
+  await enqueuePhoto({ ...base, uri: shot() })
+  await flushQueue()
+  ok('copy slow to make: the photo saved without waiting for it', net.rows.length === 1 && net.uploads.length === 1 && rawQueue().length === 0)
+  await until(() => discarded.length === 1)
+  ok('…the late copy deleted, never sent', !files.has(discarded[0]) && net.attempts.every(n => !n.includes('/thumbs/')))
+
+  // Someone else's file already at the photo's name (a shared phone): no copy
+  // from this login, which may not write over theirs.
+  reset(); resetCopies()
+  await enqueuePhoto({ ...base, uri: shot() })
+  net.storage.set(rawQueue()[0].fileName, { owner: 'B', bytes: new Uint8Array([1]) })
+  await flushQueue()
+  ok('photo already there from another login: row written, no copy made', net.rows.length === 1 && made.length === 0 && rawQueue().length === 0)
+
+  setThumbnailMaker(null)
+  ;(globalThis as any).fetch = fetchMock
+
+  // ── Previews ask for the stored copy first (lib/thumbUrl) ────────────────
+  const pub = 'https://x.supabase.co/storage/v1/object/public/job-photos/'
+  ok('a job photo\'s copy is in its job folder\'s thumbs/',
+    storedThumbUrl(`${pub}T/J1/1_2.jpg`) === `${pub}T/J1/thumbs/1_2.jpg`)
+  ok('…a query string is dropped', storedThumbUrl(`${pub}T/J1/1_2.jpg?t=5`) === `${pub}T/J1/thumbs/1_2.jpg`)
+  ok('property, chat, job-rooted and copy names have none', [
+    `${pub}T/properties/H/cover.jpg`, `${pub}T/chat/C/a.jpg`, `${pub}J1/a.jpg`, `${pub}T/J1/thumbs/a.jpg`,
+    'https://x.supabase.co/storage/v1/object/public/avatars/U/avatar.jpg', 'file:///phone/a.jpg',
+  ].every(u => storedThumbUrl(u) === null))
+  const order = thumbSources(`${pub}T/J1/1_2.jpg`, null, 34)
+  ok('a stored shot tries: its copy, Storage\'s resized copy, the photo', order.length === 3 &&
+    order[0] === `${pub}T/J1/thumbs/1_2.jpg` && order[1].includes('/render/image/public/job-photos/T/J1/1_2.jpg?width=102') && order[2] === `${pub}T/J1/1_2.jpg`)
+  const onPhone = thumbSources('file:///phone/a.jpg', `${pub}T/J1/1_2.jpg`, 26)
+  ok('a shot still on the phone tries the file, then the stored photo\'s copy first',
+    onPhone[0] === 'file:///phone/a.jpg' && onPhone[1] === `${pub}T/J1/thumbs/1_2.jpg` && onPhone.length === 4)
 
   finished = true
   if (failures) { console.error(`\n${failures} assertion(s) failed`); process.exit(1) }
