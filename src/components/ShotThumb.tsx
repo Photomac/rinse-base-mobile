@@ -1,6 +1,7 @@
 // A required shot's preview in its room (JobDetailScreen). A stored photo
-// loads as a small copy (lib/thumbUrl). Each source that fails to load gives
-// way to the next: the full photo (transformation unavailable), then the
+// loads as a small copy (lib/thumbUrl): the one the crew app stored beside it,
+// or else Storage's resized one (billed per photo). Each source that fails to
+// load gives way to the next: the full photo (transformation unavailable), then the
 // shot's stored copy (its file on the phone was deleted once it uploaded,
 // lib/roomShots). With none left it shows the empty camera square.
 import React, { useState } from 'react'

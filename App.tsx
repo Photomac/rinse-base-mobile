@@ -28,7 +28,8 @@ import { resumeSOSTrailIfOpen } from './src/lib/sosTracker'
 // Side-effect import: registers the arrival-geofence TaskManager task at bundle
 // eval so headless OS launches (region crossings) find the handler.
 import './src/lib/arrivalGeofence'
-import { flushQueue, pendingCount, photoQueueActive } from './src/lib/photoQueue'
+import { flushQueue, pendingCount, photoQueueActive, setThumbnailMaker } from './src/lib/photoQueue'
+import { photoThumbnails } from './src/lib/photoThumbnail'
 import { recoverCameraPhoto } from './src/lib/cameraRecovery'
 import { flushVideoQueue } from './src/lib/videoQueue'
 import { saveCachedProfile, loadCachedProfile, clearCachedProfile } from './src/lib/profileCache'
@@ -73,6 +74,10 @@ const tapIO = (user: any): TapIO => ({
 
 // Capture uncaught mobile errors into admin_error_log (admin System Health).
 initErrorReporting()
+
+// Each job photo's small copy is made on the phone and stored beside it, so
+// the room previews don't pay Storage to resize it (lib/photoThumbnail).
+setThumbnailMaker(photoThumbnails)
 
 // Company settings every screen reads off the profile (as `_`-prefixed fields).
 type CompanySettings = {

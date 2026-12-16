@@ -24,6 +24,7 @@ import { reportClientError } from './errorReporter'
 import { sha256HexOfBase64 } from './sha256'
 import type { PhotoOnPhone } from './photoBlockers'
 import { onTheWayRow, type OnTheWayRow } from './photosOnTheWay'
+import { thumbStorageName } from './thumbUrl'
 
 const QUEUE_KEY = 'rinsebase.photoQueue.v1'
 const DIR = FileSystem.documentDirectory + 'pending_photos/'
@@ -37,6 +38,26 @@ const UPLOAD_TIMEOUT_MS = 240_000
 // Asking storage whether a refused file is already there (alreadyStored) is a
 // tiny request; it shouldn't hold the pass as long as an upload may.
 const CHECK_TIMEOUT_MS = 30_000
+// A photo's small copy is ~15 KB and only saves a preview's cost: never let it
+// hold the photo's row for long (sendThumbnail).
+const THUMB_TIMEOUT_MS = 20_000
+
+/** Makes the small copy of a photo that is stored beside it (lib/thumbUrl,
+ *  thumbStorageName) so the room previews don't ask Storage to resize the
+ *  photo, which Supabase bills per photo. App.tsx hands in the real one
+ *  (lib/photoThumbnail); with none, no copy is made and the previews fall back
+ *  to Storage's resizing. */
+export interface ThumbnailMaker {
+  /** A small JPEG of the photo on the phone, or null (none made). Never throws. */
+  make(localUri: string): Promise<string | null>
+  /** Delete a file make() returned. */
+  discard(uri: string): Promise<void>
+}
+let thumbnailMaker: ThumbnailMaker | null = null
+export function setThumbnailMaker(maker: ThumbnailMaker | null): void { thumbnailMaker = maker }
+// Storage refusing a small copy is told once per run: it means a policy
+// change, not a bad bar, and every photo after would say the same.
+let toldThumbRefused = false
 
 // 'network' = couldn't reach the server (no signal, fetch threw, no session yet)
 // — retrying when coverage returns IS the fix. 'server' = the server heard us
@@ -418,6 +439,46 @@ async function insertRow(entry: PendingPhoto, photoUrl: string, sha256: Promise<
   return { error, status }
 }
 
+// The photo's small copy, made from the file that just uploaded and stored
+// beside it (thumbStorageName). Sent before the photo's row is written, so
+// nobody is shown the photo before its copy exists. Best effort: whatever
+// happens, the photo goes on to its row, and a photo without a copy still
+// shows, through Storage's resizing. Never throws.
+async function sendThumbnail(entry: PendingPhoto, token: string): Promise<void> {
+  const name = thumbStorageName(entry.fileName)
+  const maker = thumbnailMaker
+  if (!name || !maker) return
+  let thumb: string | null = null
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), THUMB_TIMEOUT_MS)
+  try {
+    // The time limit covers making the copy too: a copy that comes after it
+    // is deleted, unsent.
+    const made = maker.make(resolveLocal(entry.localUri))
+    const late = new Promise<null>(r => ac.signal.addEventListener('abort', () => r(null)))
+    thumb = await Promise.race([made, late])
+    if (!thumb) {
+      made.then(t => { if (t) maker.discard(t) }).catch(() => {})
+      return
+    }
+    const form = new FormData()
+    form.append('file', { uri: thumb, name: name.slice(name.lastIndexOf('/') + 1), type: 'image/jpeg' } as any)
+    const res = await fetch(
+      `${SUPABASE_URL}/storage/v1/object/job-photos/${name}`,
+      { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'x-upsert': 'true' }, body: form, signal: ac.signal },
+    )
+    if (!res.ok && res.status < 500 && !toldThumbRefused) {
+      toldThumbRefused = true
+      reportClientError(`photoQueue: storage refused a photo's small copy: ${await describeHttpError(res)}`, name, 'photoQueue')
+    }
+  } catch {
+    // No signal, or the copy ran out its time: the preview falls back.
+  } finally {
+    clearTimeout(timer)
+    if (thumb) await maker.discard(thumb)
+  }
+}
+
 // Upload one entry to storage + record it in job_photos (and/or attach it to
 // its incident report). Storage upload is idempotent (x-upsert on a unique
 // path); the queue entry is only dropped after every write succeeds. Failures
@@ -478,6 +539,9 @@ async function uploadOne(entry: PendingPhoto, sha256: Promise<string | null | un
   // sent the whole file again (a new storage version, which the web's check
   // reads as "re-sent") and wrote a second row (4 photos on prod, 2026-10-12).
   await mutateQueue(cur => cur.map(e => e.id === entry.id ? { ...e, stored: true } : e))
+  // Only for a file this login just sent: one already there came from someone
+  // else, whose copy (if any) only they may write over.
+  if (res.ok) await sendThumbnail(entry, token)
   }
 
   const { data: urlData } = supabase.storage.from('job-photos').getPublicUrl(entry.fileName)
