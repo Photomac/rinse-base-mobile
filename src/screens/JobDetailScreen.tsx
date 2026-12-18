@@ -100,6 +100,7 @@ import { canEditClean, cleanStarted } from '../lib/officeEdit'
 import { finishedCleanReadOnly, walkthroughDefault } from '../lib/finishedClean'
 import { showLeadTag } from '../lib/crewNames'
 import { CrewAnswerCard } from '../components/CrewAnswerCard'
+import { B2B_COLORS } from '../components/B2BPill'
 import { OfficeEditSheet, type EditedPatch } from '../components/OfficeEditSheet'
 import { calendarSource, calendarSourceLine, type CalendarSource } from '../lib/calendarMade'
 const TEAL = GOLD
@@ -3008,8 +3009,9 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
               )}
               {turnover.window != null && (
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 6 }}>
-                  <View style={{ backgroundColor: turnover.urgency === 'rapid' ? '#DC2626' : turnover.urgency === 'tight' ? '#D97706' : '#2563EB', borderRadius: 6, paddingVertical: 2, paddingHorizontal: 8 }}>
-                    <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>↔ {t('back_to_back')}</Text>
+                  {/* Same pill colours as Home and Schedule (components/B2BPill). */}
+                  <View style={{ backgroundColor: B2B_COLORS[turnover.urgency === 'rapid' ? 'rapid' : turnover.urgency === 'tight' ? 'tight' : 'normal'], borderRadius: 6, paddingVertical: 2, paddingHorizontal: 8 }}>
+                    <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>⚡ {t('back_to_back')}</Text>
                   </View>
                   <Text style={{ fontSize: 12, fontWeight: '700', marginLeft: 8, color: '#374151' }}>{ti(t('turnover_window'), { h: String(Math.round(turnover.window / 60 * 10) / 10) })}</Text>
                 </View>
