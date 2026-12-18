@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { useLang } from '../contexts/LangContext'
 import { CrewLine } from '../components/CrewLine'
 import { kindParts } from '../lib/cleanKind'
+import { B2BPill } from '../components/B2BPill'
 import { sameDayInspections, scheduleRead } from '../lib/jobReads'
 import { placeLabel, hiddenAddressText } from '../lib/crewScope'
 import { markSameDay } from '../lib/sameDayCheckin'
@@ -294,7 +295,10 @@ export function ScheduleScreen({ user, onJobPress }: { user: any; onJobPress: (j
               <TouchableOpacity key={job.id} style={[styles.jobCard, { borderLeftColor: color }]} onPress={() => onJobPress(job)}>
                 <View style={{ flex: 1 }}>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-                    <Text style={styles.jobTime}>{fmtTimeAt(job.scheduled_start, job.client_addresses, locale)}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1 }}>
+                      <Text style={styles.jobTime}>{fmtTimeAt(job.scheduled_start, job.client_addresses, locale)}</Text>
+                      <B2BPill job={job} label={kindLabels.backToBack} style={{ marginLeft: 8 }} />
+                    </View>
                     <View style={[styles.statusBadge, { backgroundColor: color + '22' }]}>
                       <Text style={[styles.statusText, { color }]}>{t((STATUS_LABEL_KEYS[job.status] || 'status_scheduled') as any)}</Text>
                     </View>

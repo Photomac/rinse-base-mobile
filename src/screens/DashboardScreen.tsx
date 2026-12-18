@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase'
 import { useLang } from '../contexts/LangContext'
 import { CrewLine } from '../components/CrewLine'
 import { kindParts } from '../lib/cleanKind'
+import { B2BPill } from '../components/B2BPill'
 import { isCalendarMade } from '../lib/calendarMade'
 import { JobScopeToggle } from '../components/JobScopeToggle'
 import { CrewGroupHeader } from '../components/CrewGroupHeader'
@@ -885,6 +886,7 @@ export function DashboardScreen({ user, onJobPress, onNavigate, onSOS }: { user:
                     <View style={styles.jobInfo}>
                       <Text style={styles.jobClient}>{job.job_type === 'laundry_run' ? `🧺 ${t('laundry_run')}` : job.job_type === 'inspection' ? `🔍 ${t('inspection')} · ${addr?.nickname || addr?.street || ''}` : job.job_type === 'task' ? `📌 ${(job.internal_notes || t('task')).split('\n')[0]}` : placeLabel(job, canSeeClientNames, hiddenAddressText(t))}{(job as any).job_number ? <Text style={{ fontWeight: '400', opacity: 0.55 }}>  #{(job as any).job_number}</Text> : null}{isCalendarMade(job) ? <Text>  📅</Text> : null}</Text>
                       <Text style={styles.jobTime}>{[fmtTimeAt(job.scheduled_start, job.client_addresses, localeFor(lang)), ...kindParts(job, kindLabels)].join(' · ')}</Text>
+                      <B2BPill job={job} label={kindLabels.backToBack} style={{ marginTop: 4 }} />
                       <CrewLine crew={job.crew} viewerId={user.id} showUnassigned={canSeeClientNames} />
                     </View>
                     {dailyMode && isActive && <JobClock job={{ ...job, unfinished_at: pausedJobs.get(job.id) ?? null, paused_seconds: pausedSecs.get(job.id) ?? 0 }} prefix="⏱ " style={styles.jobClock} />}

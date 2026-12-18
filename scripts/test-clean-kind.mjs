@@ -5,15 +5,19 @@
 // on CKS Perfections' 2026-10-14 day as the database had it, and checks:
 //   • an arrival prep, a linen restock and a laundry pickup read as their
 //     service ("11:00 AM · Property Prep--Arrival");
-//   • a turnover keeps "🏠 Turnover" (and "↔ Back-to-back"), in the crew's
+//   • a turnover keeps "🏠 Turnover", in the crew's
 //     language, and never repeats it: a service that already says turnover
 //     ("STANDARD TURNOVER") is left off, any other service follows the tag;
 //   • a synced turnover with no service, and a row cached before the service
 //     was fetched, read exactly as the old card did;
 //   • an inspection shows its service; laundry runs and tasks show none
 //     (their title names them, as on the job screen);
+//   • a back-to-back is its own pill (b2bTag), not a part of the line: the
+//     window ("⚡ Back-to-back · 5h"), coloured by the sync's thresholds
+//     (Top Tier Property Care, 2026-12-18: grey text was easy to miss);
 // and, in the screens, that Home's day read and Schedule's read fetch the
-// service through the FK-named embed and that both cards print kindParts().
+// service through the FK-named embed, that both cards print kindParts(), and
+// that both show the pill beside the time.
 //
 // Usage: node scripts/test-clean-kind.mjs
 import { readFileSync } from 'node:fs'
@@ -27,7 +31,7 @@ function check(name, got, want) {
   ok ? pass++ : fail++
   console.log(`${ok ? '✓' : '✗'}  ${name}${ok ? '' : ` — got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`}`)
 }
-const { kindParts, serviceName, saysTurnover } = await import(join(repo, 'src/lib/cleanKind.ts'))
+const { kindParts, serviceName, saysTurnover, b2bTag, windowText } = await import(join(repo, 'src/lib/cleanKind.ts'))
 
 const EN = { turnover: 'Turnover', backToBack: 'Back-to-back' }
 const ES = { turnover: 'Entre huéspedes', backToBack: 'Mismo día' }
@@ -54,16 +58,16 @@ check('Chuckawalla and Hacienda too', [home('11:30 AM', chuckawalla), home('12:1
   ['11:30 AM · Property Prep--Arrival', '12:15 PM · Property Prep--Arrival'])
 check('Cassie Ln: linen restock', home('7:00 AM', cassie), '7:00 AM · Linen & Restock Items')
 check('Office laundry pickup (a clean booked as LAUNDRY PICKUP)', home('8:00 AM', laundryPickup), '8:00 AM · LAUNDRY PICKUP')
-check('Hideaway: STANDARD TURNOVER is not printed beside Turnover',
-  home('10:00 AM', hideaway), '10:00 AM · 🏠 Turnover · ↔ Back-to-back')
-check('Eagle Studio: synced turnover, no service, still Turnover + Back-to-back',
-  home('10:00 AM', eagleStudio), '10:00 AM · 🏠 Turnover · ↔ Back-to-back')
-check('415 OCB: synced turnover, no service, no window', home('10:00 AM', ocb415), '10:00 AM · 🏠 Turnover')
+check('Hideaway: STANDARD TURNOVER is not printed beside Turnover; back-to-back is the pill',
+  [home('10:00 AM', hideaway), b2bTag(hideaway, EN.backToBack)], ['10:00 AM · 🏠 Turnover', { text: '⚡ Back-to-back · 2h', tone: 'tight' }])
+check('Eagle Studio: synced turnover, no service, still Turnover; a 90-min window is rapid',
+  [home('10:00 AM', eagleStudio), b2bTag(eagleStudio, EN.backToBack)], ['10:00 AM · 🏠 Turnover', { text: '⚡ Back-to-back · 1.5h', tone: 'rapid' }])
+check('415 OCB: synced turnover, no service, no window, no pill', [home('10:00 AM', ocb415), b2bTag(ocb415, EN.backToBack)], ['10:00 AM · 🏠 Turnover', null])
 check('Eagle Suite: a clean with no service shows just the time', home('10:45 AM', eagleSuite), '10:45 AM')
 check('PACMAN inspection shows its service', home('12:30 PM', pacmanInsp), '12:30 PM · Final Inspection')
 
 check('Schedule: arrival prep gets a kind line', sched(sage), 'Property Prep--Arrival')
-check('Schedule: Hideaway as before', sched(hideaway), '🏠 Turnover  ·  ↔ Back-to-back')
+check('Schedule: Hideaway\'s kind line is the tag alone', sched(hideaway), '🏠 Turnover')
 check('Schedule: no service, no turnover → no kind line', sched(eagleSuite), '')
 
 // Other companies' services (prod, last 60 days).
@@ -87,7 +91,19 @@ check('task: no service on the line',
 // Spanish.
 check('Spanish: the tag is the crew\'s word, the service the office\'s',
   [home('10:00 AM', hideaway, ES), home('11:00 AM', sage, ES)],
-  ['10:00 AM · 🏠 Entre huéspedes · ↔ Mismo día', '11:00 AM · Property Prep--Arrival'])
+  ['10:00 AM · 🏠 Entre huéspedes', '11:00 AM · Property Prep--Arrival'])
+check('Spanish: the pill is the crew\'s word too', b2bTag(hideaway, ES.backToBack)?.text, '⚡ Mismo día · 2h')
+
+// The pill.
+// Top Tier Property Care, Adobe #5 as the crew should have seen a real one:
+// 10 AM out, 3 PM in = 300 minutes.
+check('a 5h window: amber', b2bTag({ is_turnover: true, window_minutes: 300 }, 'Back-to-back'), { text: '⚡ Back-to-back · 5h', tone: 'normal' })
+check('thresholds are the sync\'s (jobs.urgency): <120 rapid, <240 tight',
+  [119, 120, 239, 240].map(m => b2bTag({ window_minutes: m }, 'B2B').tone), ['rapid', 'tight', 'tight', 'normal'])
+check('window text matches the web badge: 4.5h, 45m, 0m',
+  [windowText(270), windowText(45), windowText(0), windowText(-5), windowText(331)], ['4.5h', '45m', '0m', '0m', '5.5h'])
+check('no window and no same-day arrival → no pill', [b2bTag({}, 'B2B'), b2bTag({ window_minutes: null }, 'B2B'), b2bTag({ window_minutes: undefined, same_day_checkin: false }, 'B2B')], [null, null, null])
+check('a window wins over the inspection flag (it carries the time)', b2bTag({ window_minutes: 200, same_day_checkin: true }, 'B2B').text, '⚡ B2B · 3.3h')
 check('Spanish: a service named in Spanish that says the tag is left off too',
   sched({ is_turnover: true, service_types: svc('Limpieza entre huéspedes') }, ES), '🏠 Entre huéspedes')
 
@@ -99,9 +115,10 @@ check('names are trimmed; blank, missing or non-string read as none',
 check('saysTurnover: English always; a blank crew label matches nothing extra',
   [saysTurnover('Deep TURNOVER', ''), saysTurnover('Deep Clean', ''), saysTurnover('Deep Clean', 'Turnover')], [true, false, false])
 
-// Before this change the Home card printed exactly this; a row with no
-// service (a synced turnover, or a copy cached before the embed) must not move.
-const oldHome = (time, job) => `${time}${job.is_turnover ? ' · 🏠 Turnover' : ''}${job.window_minutes != null ? ' · ↔ Back-to-back' : ''}`
+// Before service names the Home card printed exactly this (less the
+// back-to-back, now the pill); a row with no service (a synced turnover, or a
+// copy cached before the embed) must not move.
+const oldHome = (time, job) => `${time}${job.is_turnover ? ' · 🏠 Turnover' : ''}`
 const shapes = []
 for (const is_turnover of [true, false, null, undefined])
   for (const window_minutes of [null, undefined, 0, 45])
@@ -109,6 +126,8 @@ for (const is_turnover of [true, false, null, undefined])
       shapes.push({ is_turnover, window_minutes, job_type })
 check(`no service → the old Home line, all ${shapes.length} shapes`,
   shapes.filter(j => home('10:00 AM', j) !== oldHome('10:00 AM', j)), [])
+check(`…and the pill shows exactly where the line used to say Back-to-back (window set), all ${shapes.length} shapes`,
+  shapes.filter(j => (b2bTag(j, 'Back-to-back') !== null) !== (j.window_minutes != null)), [])
 
 // ── screens ──────────────────────────────────────────────────────────────────
 const SERVICE = 'service_types!jobs_service_id_fkey(name)'
@@ -136,6 +155,10 @@ check('Home\'s card prints the time, then kindParts()',
   dash.includes("{[fmtTimeAt(job.scheduled_start, job.client_addresses, localeFor(lang)), ...kindParts(job, kindLabels)].join(' · ')}"), true)
 check('Schedule\'s card prints kindParts() on the line under the address',
   /const kind = kindParts\(job, kindLabels\)/.test(schedSrc) && schedSrc.includes("{kind.length > 0 && <Text style={styles.kindTag}>{kind.join('  ·  ')}</Text>}"), true)
+check('both cards show the pill beside the time, in the crew\'s word',
+  [dash.includes("<B2BPill job={job} label={kindLabels.backToBack} style={{ marginTop: 4 }} />"),
+   schedSrc.includes("<B2BPill job={job} label={kindLabels.backToBack} style={{ marginLeft: 8 }} />")], [true, true])
+check('no card writes the old grey "↔" back-to-back any more', /↔/.test(dash + schedSrc), false)
 check('neither card hand-builds the turnover tag any more',
   /is_turnover \? ' · 🏠 '|job\.is_turnover && <Text/.test(dash + schedSrc), false)
 check('both screens label with the crew\'s words for Turnover and Back-to-back',

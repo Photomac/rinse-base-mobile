@@ -18,7 +18,7 @@ function ok(name, cond) { console.log(`${cond ? '✓' : '✗ FAIL'}  ${name}`); 
 
 const { inspectionDays, sameDayIds, markSameDay } = await import(join(repo, 'src/lib/sameDayCheckin.ts'))
 const { noteAtRisk } = await import(join(repo, 'src/lib/issueNoteGuard.ts'))
-const { kindParts } = await import(join(repo, 'src/lib/cleanKind.ts'))
+const { kindParts, b2bTag } = await import(join(repo, 'src/lib/cleanKind.ts'))
 
 const dayOf = j => j.day
 const insp = (over = {}) => ({ id: 'i', job_type: 'inspection', status: 'scheduled', day: '2026-11-02', client_addresses: { id: 'home' }, ...over })
@@ -38,8 +38,11 @@ ok('marking keeps the other rows as they were', marked[0].same_day_checkin === t
 ok('nothing to mark returns the same list', markSameDay(rows, new Set()) === rows)
 
 const labels = { turnover: 'Turnover', backToBack: 'Back-to-back' }
-ok('the card says Back-to-back, after its service', kindParts({ job_type: 'inspection', same_day_checkin: true, service_types: { name: 'Final Inspection' } }, labels).join() === 'Final Inspection,↔ Back-to-back')
-ok('an inspection with no arrival reads as before', kindParts({ job_type: 'inspection', service_types: { name: 'Final Inspection' } }, labels).join() === 'Final Inspection')
+ok('the card says its service, and the ⚡ Back-to-back pill (no window on an inspection)',
+  kindParts({ job_type: 'inspection', same_day_checkin: true, service_types: { name: 'Final Inspection' } }, labels).join() === 'Final Inspection'
+    && JSON.stringify(b2bTag({ job_type: 'inspection', same_day_checkin: true }, labels.backToBack)) === JSON.stringify({ text: '⚡ Back-to-back', tone: 'normal' }))
+ok('an inspection with no arrival reads as before, no pill', kindParts({ job_type: 'inspection', service_types: { name: 'Final Inspection' } }, labels).join() === 'Final Inspection'
+  && b2bTag({ job_type: 'inspection' }, labels.backToBack) === null)
 
 const reads = src('src/lib/jobReads.ts')
 const read = reads.slice(reads.indexOf('export async function sameDayInspections'), reads.indexOf("// ── A job's screen"))
