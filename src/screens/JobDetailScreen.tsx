@@ -95,6 +95,7 @@ import { isRepairVisit, returnVisitValues, notesWithoutPhotoLinks, isLookAndQuot
 import { RepairVisitPhotos } from '../components/RepairVisitPhotos'
 import { RepairQuoteCard } from '../components/RepairQuoteCard'
 import { CLIENT_NOTE_MAX, clientNoteValues, takesClientNote } from '../lib/clientNote'
+import { OFFICE_NOTE_MAX, hasPortalLink, officeNoteRow, officeNoteText, sendsToOffice, sortSent, type SentOfficeNote } from '../lib/crewOfficeNotes'
 import { canEditClean, cleanStarted } from '../lib/officeEdit'
 import { finishedCleanReadOnly, walkthroughDefault } from '../lib/finishedClean'
 import { showLeadTag } from '../lib/crewNames'
@@ -241,6 +242,10 @@ function fmtDuration(minutes: number) {
 export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited }: { job: any; user: any; onBack: () => void; onStatusChange: (job: any, status: string) => void; onJobEdited?: (patch: EditedPatch) => void }) {
   const [checked, setChecked] = useState<Record<string, boolean>>({})
   const [notes, setNotes] = useState('')
+  // The notes this person sent the office from this clean (lib/crewOfficeNotes):
+  // read back with whether the office has seen each one.
+  const [sentNotes, setSentNotes] = useState<SentOfficeNote[]>([])
+  const [sendingNote, setSendingNote] = useState(false)
   // A repair visit's "I need to come back": sent with Complete as
   // jobs.needs_return_visit (lib/repairVisit.ts).
   const [needsReturn, setNeedsReturn] = useState(false)
@@ -393,6 +398,22 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
 
   const { t, lang } = useLang()
   const locale = localeFor(lang)
+
+  // This person's notes for the office on this clean, with the office's seen
+  // mark (the table returns only their own to the crew; the author filter keeps
+  // an office person's view to theirs too). Queued ones still on the phone are
+  // overlaid. A database without the table, or any failure, shows none.
+  const loadSentNotes = useCallback(async () => {
+    if (!job?.id || !sendsToOffice(job) || !user?.id) return
+    const { data, error } = await supabase.from('crew_office_notes')
+      .select('id, note, created_at, seen_at')
+      .eq('job_id', job.id).eq('author_id', user.id)
+      .order('created_at', { ascending: false }).limit(50)
+    const rows = await overlayPending('crew_office_notes', error ? [] : (data ?? []),
+      (v) => v.job_id === job.id && v.author_id === user.id)
+    setSentNotes(sortSent(rows.map((r: any) => ({ id: r.id, note: r.note, created_at: r.created_at ?? null, seen_at: r.seen_at ?? null }))))
+  }, [job?.id, job?.job_type, user?.id])
+  useEffect(() => { void loadSentNotes() }, [loadSentNotes])
   const addr = job.client_addresses as any
   // Access info comes from loadPropMeta's own read of the property, not the
   // job the list screen handed us: no list query selects arrival_instructions
@@ -2206,6 +2227,12 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
       Alert.alert(t('error'), t('not_on_this_clean'))
       return
     }
+    // A note for the office holding a client portal link isn't sent
+    // (lib/crewOfficeNotes PORTAL_LINK): said before anything else happens.
+    if (hasPortalLink(notes)) {
+      Alert.alert(t('error'), t('office_note_portal_link'))
+      return
+    }
     // Photo requirements — cleans only; laundry runs have no property to
     // photograph (their proof is the reconciliation form).
     if (isTask) { await completeJobNoPhotoCheck(); return }
@@ -2608,7 +2635,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
       Alert.alert(`📥 ${t('photo_pending_complete_title')}`, t('photo_pending_complete_msg'))
       return
     }
-    const extra = { ...noteValues(), ...returnVisitValues(job, needsReturn) }
+    const extra = { ...(await boxNoteValues()), ...returnVisitValues(job, needsReturn) }
     if (Object.keys(extra).length > 0) {
       const { error } = await writeThrough({ table: 'jobs', op: 'update', match: { id: job.id }, values: extra })
       if (error) Alert.alert(t('error'), error.message)
@@ -2719,9 +2746,49 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
     await sendComplete(completedAt, photosAhead)
   }
 
+  // Send the office a note from this clean: its own row (crew_office_notes),
+  // which only the office and its writer read. Through the offline queue: the
+  // id is made here, and a replay stores it once (ON CONFLICT DO NOTHING).
+  async function sendOfficeNote(typed: string): Promise<{ ok: boolean; queued?: boolean; error?: string }> {
+    const note = officeNoteText(typed)
+    if (!note) return { ok: true }
+    const id = uuid4()
+    const { error, queued } = await writeThrough({
+      table: 'crew_office_notes', op: 'upsert', onConflict: 'id', ignoreDuplicates: true,
+      values: officeNoteRow({ id: job.id, tenant_id: user.tenant_id }, user.id, note, id),
+    })
+    if (error) return { ok: false, error: error.message }
+    setSentNotes(s => sortSent([{ id, note, created_at: queued ? null : new Date().toISOString(), seen_at: null }, ...s.filter(x => x.id !== id)]))
+    return { ok: true, queued }
+  }
+
+  async function onSendOfficeNote() {
+    if (hasPortalLink(notes)) { Alert.alert(t('error'), t('office_note_portal_link')); return }
+    setSendingNote(true)
+    const r = await sendOfficeNote(notes)
+    setSendingNote(false)
+    if (!r.ok) { Alert.alert(t('error'), r.error || t('office_note_failed')); return }
+    setNotes('')
+    if (!r.queued) void loadSentNotes()
+  }
+
+  // What Complete does with what's still in the box. On a task, into Job notes
+  // (noteValues). Otherwise it's sent to the office first, the same as Send;
+  // a note the office can't take (no table yet, or this person isn't on the
+  // clean's crew) goes into Job notes as before, so nothing typed is lost.
+  async function boxNoteValues(): Promise<{ internal_notes?: string }> {
+    if (!sendsToOffice(job)) return noteValues()
+    if (!officeNoteText(notes)) return {}
+    const r = await sendOfficeNote(notes)
+    if (r.ok) { setNotes(''); return {} }
+    return noteValues()
+  }
+
   // Append the crew's completion note to internal_notes instead of replacing
   // it — the field also carries the owner's note to crew (and a task's title),
   // which a plain overwrite used to erase. Nothing when there's no note.
+  // Tasks only now; a clean's box goes to the office (boxNoteValues), unless
+  // the office can't take it.
   function noteValues(): { internal_notes?: string } {
     const crewNote = notes.trim()
     if (!crewNote) return {}
@@ -2732,7 +2799,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
   // clean whose photos landed while it was being held).
   async function sendComplete(completedAt: string, photosAhead: number) {
     const queuedOffline = clockOutQueuedRef.current
-    const mergedNotes = noteValues().internal_notes ?? (job.internal_notes ?? null)
+    const mergedNotes = (await boxNoteValues()).internal_notes ?? (job.internal_notes ?? null)
     const { error: doneErr, queued: doneQueued } = await writeThrough({
       table: 'jobs', op: 'update', match: { id: job.id },
       values: {
@@ -3733,12 +3800,15 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
           </View>
         )}
 
-        {/* Notes. Saved only by Complete (into internal_notes), so a finished
-            clean's box took typing and kept none of it. */}
+        {/* Notes for the office. On a clean, Send (or Complete) sends each
+            note to the office alone (lib/crewOfficeNotes, CKS 12/17), listed
+            below with the office's seen mark. On a task, Complete adds it to
+            Job notes as before. Not on a finished clean (readOnly). */}
         {isStarted && !readOnly && (
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>{t('notes_for_office')}</Text>
-            <TextInput style={styles.notesInput} value={notes} onChangeText={setNotes} placeholder={t(needsReturn ? 'needs_return_visit_ph' : 'notes_placeholder')} placeholderTextColor="#9CA3AF" multiline numberOfLines={3} />
+            {sendsToOffice(job) && <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 2, marginBottom: 6 }}>{t('office_note_hint')}</Text>}
+            <TextInput style={styles.notesInput} value={notes} onChangeText={setNotes} placeholder={t(needsReturn ? 'needs_return_visit_ph' : 'notes_placeholder')} placeholderTextColor="#9CA3AF" multiline numberOfLines={3} maxLength={sendsToOffice(job) ? OFFICE_NOTE_MAX : undefined} />
             {isRepairVisit(job) && job.status !== 'completed' && !isLookAndQuoteNotes(job.internal_notes) && (
               <TouchableOpacity onPress={() => setNeedsReturn(v => !v)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12 }}
                 accessibilityRole="checkbox" accessibilityState={{ checked: needsReturn }}>
@@ -3750,6 +3820,26 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
                   <Text style={{ fontSize: 11, color: '#6B7280', marginTop: 2 }}>{t('needs_return_visit_hint')}</Text>
                 </View>
               </TouchableOpacity>
+            )}
+            {sendsToOffice(job) && (
+              <TouchableOpacity onPress={onSendOfficeNote} disabled={sendingNote || !officeNoteText(notes)}
+                accessibilityRole="button"
+                style={{ marginTop: 10, alignSelf: 'flex-start', backgroundColor: GOLD, borderRadius: 8, paddingVertical: 9, paddingHorizontal: 16, opacity: sendingNote || !officeNoteText(notes) ? 0.5 : 1 }}>
+                <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>{sendingNote ? t('saving') : t('office_note_send')}</Text>
+              </TouchableOpacity>
+            )}
+            {sendsToOffice(job) && sentNotes.length > 0 && (
+              <View style={{ marginTop: 12, gap: 8 }}>
+                {sentNotes.map(n => (
+                  <View key={n.id} style={{ backgroundColor: '#F9FAFB', borderRadius: 8, padding: 10, borderWidth: 1, borderColor: '#E5E7EB' }}>
+                    <Text style={{ fontSize: 13, color: '#111827' }}>{n.note}</Text>
+                    <Text style={{ fontSize: 11, color: n.seen_at ? '#15803D' : '#6B7280', marginTop: 4 }}>
+                      {n.created_at ? ti(t('office_note_sent_at'), { time: fmtTimeAt(n.created_at, job?.client_addresses, locale) }) : t('office_note_waiting')}
+                      {' · '}{n.seen_at ? `✓ ${t('office_note_seen')}` : t('office_note_not_seen')}
+                    </Text>
+                  </View>
+                ))}
+              </View>
             )}
           </View>
         )}
