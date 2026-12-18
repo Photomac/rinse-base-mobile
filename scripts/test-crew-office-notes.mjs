@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A crew member's note for the office (CKS Perfections, Catherine 2026-12-17;
-// rinsebase-app migration 20261218031638_crew_office_notes).
+// rinsebase-app migration 20261218113703_crew_office_notes).
 //
 // Runs the REAL src/lib/crewOfficeNotes.ts under Node's type stripping and checks:
 //   • every job but a task sends the box to the office; a task keeps the old

@@ -4,7 +4,7 @@
 // (jobs.internal_notes) by Complete. The rest of the crew read Job notes, the
 // office got no flag, and nothing showed before Complete. Now, on every job but
 // a task, each note is its own row in crew_office_notes (rinsebase-app
-// migration 20261218031638), sent when the crew member taps "Send to office":
+// migration 20261218113703), sent when the crew member taps "Send to office":
 //   • only the office (owners, admins, managers, dispatchers) and the one who
 //     wrote it read it; the database holds that line;
 //   • the office is told (text/push, if they turned it on) and it waits on
