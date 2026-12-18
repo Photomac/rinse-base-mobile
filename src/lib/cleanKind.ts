@@ -22,6 +22,12 @@
 // queries. A row cached before that embed existed has no `service_types` and
 // reads as it did before.
 //
+// Back-to-back is not on this line any more: it is its own coloured pill
+// (b2bTag, components/B2BPill), beside the time on both cards. Top Tier
+// Property Care's crew prioritize the cleans where a guest checks in the same
+// day, and grey text on the kind line was easy to miss (Steven Toth,
+// 2026-12-18).
+//
 // No imports, so scripts/test-clean-kind.mjs can run it as is.
 
 export interface KindJob {
@@ -49,8 +55,9 @@ export function saysTurnover(name: string, turnoverLabel: string): boolean {
 
 /**
  * The card's kind, in order, each part ready to print:
- *   ['🏠 Turnover', 'Standard Clean', '↔ Back-to-back'], ['Property Prep--Arrival'], [].
+ *   ['🏠 Turnover', 'Standard Clean'], ['Property Prep--Arrival'], [].
  * Home joins them after the time with ' · '; Schedule puts them on one line.
+ * A back-to-back is b2bTag's pill, not a part.
  */
 export function kindParts(
   job: KindJob,
@@ -65,6 +72,30 @@ export function kindParts(
   } else if (service) {
     parts.push(service)
   }
-  if (job.window_minutes != null || job.same_day_checkin) parts.push(`↔ ${labels.backToBack}`)
   return parts
+}
+
+export type B2BTone = 'rapid' | 'tight' | 'normal'
+
+/** "5h", "4.5h", "45m": the turnaround window, as the web's ⚡ B2B badge writes it. */
+export function windowText(minutes: number): string {
+  const m = Math.max(0, Math.round(minutes))
+  return m >= 60 ? `${Math.round((m / 60) * 10) / 10}h` : `${m}m`
+}
+
+/**
+ * The back-to-back pill on a card, or null: a clean whose next guest checks in
+ * the same day (jobs.window_minutes, set by the calendar sync), or an
+ * inspection on a day a guest arrives (same_day_checkin, no window).
+ *   { text: '⚡ Back-to-back · 5h', tone: 'normal' }
+ * The tone is the window, on the sync's own thresholds (jobs.urgency): under
+ * 2h rapid, under 4h tight. An inspection reads normal.
+ */
+export function b2bTag(job: KindJob, label: string): { text: string; tone: B2BTone } | null {
+  const m = job.window_minutes
+  if (m != null && Number.isFinite(m)) {
+    return { text: `⚡ ${label} · ${windowText(m)}`, tone: m < 120 ? 'rapid' : m < 240 ? 'tight' : 'normal' }
+  }
+  if (job.same_day_checkin) return { text: `⚡ ${label}`, tone: 'normal' }
+  return null
 }
