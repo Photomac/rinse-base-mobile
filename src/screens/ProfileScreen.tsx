@@ -167,7 +167,10 @@ export function ProfileScreen({ user, onAvatarUpdate, onOpenMileage, onOpenTeam 
   const [toLoading, setToLoading] = useState(true)
   const [toStart, setToStart] = useState(today)
   const [toEnd, setToEnd] = useState(today)
-  const [toType, setToType] = useState<TimeOffType>('pto')
+  // No type is picked until the crew member taps one. It used to start on
+  // PTO, and crew whose agreement has no PTO sent PTO by leaving it (True
+  // Shine 12/20): the office then had to change each one before approving.
+  const [toType, setToType] = useState<TimeOffType | null>(null)
   const [toNote, setToNote] = useState('')
   const [toSubmitting, setToSubmitting] = useState(false)
 
@@ -199,6 +202,7 @@ export function ProfileScreen({ user, onAvatarUpdate, onOpenMileage, onOpenTeam 
   async function submitTimeOff() {
     if (!isValidDate(toStart) || !isValidDate(toEnd)) { Alert.alert(t('error'), t('to_date_format')); return }
     if (toEnd < toStart) { Alert.alert(t('error'), t('to_end_after_start')); return }
+    if (!toType) { Alert.alert(t('time_off'), t('to_type_required')); return }
     setToSubmitting(true)
     const { error } = await supabase.from('crew_time_off').insert({
       tenant_id: user.tenant_id,
@@ -211,7 +215,7 @@ export function ProfileScreen({ user, onAvatarUpdate, onOpenMileage, onOpenTeam 
     })
     setToSubmitting(false)
     if (error) { Alert.alert(t('error'), error.message); return }
-    setToNote(''); setToStart(today); setToEnd(today); setToType('pto')
+    setToNote(''); setToStart(today); setToEnd(today); setToType(null)
     Alert.alert(t('time_off'), t('request_submitted'))
     loadTimeOff()
   }
@@ -530,7 +534,9 @@ export function ProfileScreen({ user, onAvatarUpdate, onOpenMileage, onOpenTeam 
             </View>
           </View>
 
-          <Text style={[styles.rowLabel, { marginTop: 12 }]}>{t('to_type')}</Text>
+          <Text style={[styles.rowLabel, { marginTop: 12 }]}>
+            {t('to_type')}{!toType && <Text style={styles.toTypeHint}>{'  '}{t('to_type_pick')}</Text>}
+          </Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
             {TO_TYPES.map(ty => (
               <TouchableOpacity key={ty} onPress={() => setToType(ty)}
@@ -656,6 +662,7 @@ const styles = StyleSheet.create({
   typeChipActive: { backgroundColor: GOLD, borderColor: GOLD },
   typeChipText: { fontSize: 12, color: '#475569', fontWeight: '600' },
   typeChipTextActive: { color: '#1A1408', fontWeight: '800' },
+  toTypeHint: { color: '#B45309', fontWeight: '600' },
   toEmpty: { fontSize: 13, color: '#94A3B8', paddingVertical: 6 },
   toRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#F1F5F9', gap: 10 },
   toRowDates: { fontSize: 13, color: '#0F172A', fontWeight: '700' },
