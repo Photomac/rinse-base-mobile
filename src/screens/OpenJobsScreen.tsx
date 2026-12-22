@@ -14,7 +14,8 @@
 // Eve: time and a half"), which is there so crew see it before they claim. A clean this person opens is read in full by its id once it is
 // theirs (scheduleJobById), the way a push tap opens one.
 //
-// WRITES: only through the claim_open_job RPC. Crew have no INSERT on
+// WRITES: only through the claim_open_job RPC (and claim_open_job_off_day, the
+// same claim once they say "Claim anyway" to a day off on their schedule). Crew have no INSERT on
 // job_assignments and never will; the RPC row-locks the job so two people
 // tapping at the same second cannot both win. It answers with a short code
 // ('claimed', 'full', 'double_booked', …) rather than an error, translated in
@@ -97,26 +98,38 @@ export function OpenJobsScreen({ user, onJobPress }: { user: any; onJobPress: (j
     onJobPress(data)
   }
 
+  async function runClaim(job: BoardRow, anyway: boolean) {
+    setBusy(job.id)
+    const { data, error } = await supabase.rpc(anyway ? 'claim_open_job_off_day' : 'claim_open_job', { p_job_id: job.id })
+    setBusy(null)
+    const code = error ? 'error' : String(data)
+    if (code === 'claimed') {
+      await load()
+      Alert.alert('✅ ' + t('open_jobs_claimed_title'), t('open_jobs_claimed'), [
+        { text: t('open_jobs_view'), onPress: () => openClean(job) },
+        { text: t('done') },
+      ])
+      return
+    }
+    // A day their weekly schedule marks them off: they're volunteering, so ask
+    // instead of refusing. The yes passes that rule only; approved time off, a
+    // clean at the same time and a full clean still refuse.
+    if (code === 'off_that_day' && !anyway) {
+      Alert.alert(t('open_jobs_off_day_title'), t('open_jobs_off_day_msg'), [
+        { text: t('cancel'), style: 'cancel' },
+        { text: t('open_jobs_claim_anyway'), onPress: () => runClaim(job, true) },
+      ])
+      return
+    }
+    await load()
+    Alert.alert(t('open_jobs_not_claimed'), t((RESULT_KEY[code] ?? 'open_jobs_r_other') as any))
+  }
+
   function claim(job: BoardRow) {
     if (offline || busy) return
     Alert.alert(t('open_jobs_claim'), t('open_jobs_confirm'), [
       { text: t('cancel'), style: 'cancel' },
-      { text: t('open_jobs_claim'), onPress: async () => {
-        setBusy(job.id)
-        const { data, error } = await supabase.rpc('claim_open_job', { p_job_id: job.id })
-        setBusy(null)
-        const code = error ? 'error' : String(data)
-        if (code === 'claimed') {
-          await load()
-          Alert.alert('✅ ' + t('open_jobs_claimed_title'), t('open_jobs_claimed'), [
-            { text: t('open_jobs_view'), onPress: () => openClean(job) },
-            { text: t('done') },
-          ])
-          return
-        }
-        await load()
-        Alert.alert(t('open_jobs_not_claimed'), t((RESULT_KEY[code] ?? 'open_jobs_r_other') as any))
-      } },
+      { text: t('open_jobs_claim'), onPress: () => runClaim(job, false) },
     ])
   }
 

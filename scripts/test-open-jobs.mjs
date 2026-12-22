@@ -117,5 +117,11 @@ check('the board note shows on the open card (before Claim) and on "yours"', [
 check('the old saved copy (with codes) is dropped', screen.includes("pruneDataCache(k => k.startsWith('openjobs:'))"), true)
 check('a card opens its clean in full through scheduleJobById()', [/await scheduleJobById\(user, job\.id\)/.test(screen), /onJobPress\(job\)/.test(screen)], [true, false])
 
+check('a day off on their schedule asks "Claim anyway" once, and only that yes calls claim_open_job_off_day', [
+  /if \(code === 'off_that_day' && !anyway\) \{[\s\S]{0,260}?t\('open_jobs_claim_anyway'\), onPress: \(\) => runClaim\(job, true\)/.test(screen),
+  /rpc\(anyway \? 'claim_open_job_off_day' : 'claim_open_job', \{ p_job_id: job\.id \}\)/.test(screen),
+  (screen.match(/runClaim\(job, true\)/g) ?? []).length,
+], [true, true, 1])
+
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)
