@@ -6,7 +6,7 @@ import { noteAtRisk } from '../lib/issueNoteGuard'
 import { ensureCameraCapture } from '../lib/permissions'
 import { supabase } from '../lib/supabase'
 // Job times render in the tenant's zone, not the phone's — src/lib/timezone.ts.
-import { clockOf, fmtStayTimeAt, fmtTimeAt, fmtTimeRangeAt, zoneTag } from '../lib/timezone'
+import { clockOf, dayKey, fmtStayTimeAt, fmtTimeAt, fmtTimeRangeAt, zoneTag } from '../lib/timezone'
 import { fmtWallTime, type NextArrival } from '../lib/nextArrival'
 import { JobPhotosScreen } from './JobPhotosScreen'
 import { WalkthroughScreen } from './WalkthroughScreen'
@@ -100,7 +100,8 @@ import { canEditClean, cleanStarted } from '../lib/officeEdit'
 import { finishedCleanReadOnly, walkthroughDefault } from '../lib/finishedClean'
 import { showLeadTag } from '../lib/crewNames'
 import { CrewAnswerCard } from '../components/CrewAnswerCard'
-import { B2B_COLORS } from '../components/B2BPill'
+import { ArrivalPill, B2B_COLORS } from '../components/B2BPill'
+import { arrivalDayCheckin } from '../lib/cleanKind'
 import { OfficeEditSheet, type EditedPatch } from '../components/OfficeEditSheet'
 import { calendarSource, calendarSourceLine, type CalendarSource } from '../lib/calendarMade'
 const TEAL = GOLD
@@ -448,6 +449,11 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
   // Operto-parity turnover strip: checkout / next check-in / window live on the
   // job row (sync-ical keeps them fresh on drift); bag color lives on the property.
   const [turnover, setTurnover] = useState<{ checkout: string | null; checkin: string | null; window: number | null; urgency: string | null } | null>(null)
+  // The clean's own check-in and window, read fresh, for the arrival-day pill:
+  // a clean made by hand has no checkout, so `turnover` above stays empty.
+  const [stayFacts, setStayFacts] = useState<{ checkin: string | null; window: number | null } | null>(null)
+  const arrivalJob = { ...job, window_minutes: stayFacts ? stayFacts.window : job.window_minutes, checkin_time: stayFacts ? stayFacts.checkin : job.checkin_time }
+  const arrivalShown = !!arrivalDayCheckin(arrivalJob, iso => dayKey(iso, clockOf(job.client_addresses)))
   const [guestCount, setGuestCount] = useState<number | null>(null)
   // Where the booking behind this clean came from (lib/calendarMade); null = the office made it.
   const [calSource, setCalSource] = useState<CalendarSource | null>(null)
@@ -826,6 +832,7 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
       }
       const ct = (jr as any).clients?.client_type
       if (ct) setClientType(ct)
+      if ('checkin_time' in (jr as any)) setStayFacts({ checkin: (jr as any).checkin_time ?? null, window: (jr as any).window_minutes ?? null })
       if ((jr as any).checkout_time) setTurnover({
         checkout: (jr as any).checkout_time,
         checkin: (jr as any).checkin_time,
@@ -3018,9 +3025,12 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
               )}
             </View>
           )}
-          {/* Next arrival off the calendar. Skipped when the strip above already
-              shows the same-day guest's exact check-in. */}
-          {nextArrival && !(turnover?.checkin && nextArrival.kind === 'guest' && nextArrival.sameDay) && (() => {
+          {/* A guest arrives this day and nobody is due out: the check-in, and no
+              window to fit (lib/cleanKind arrivalDayCheckin). */}
+          <ArrivalPill job={arrivalJob} style={{ marginTop: 8 }} />
+          {/* Next arrival off the calendar. Skipped when the strip or the pill
+              above already shows the same-day guest's exact check-in. */}
+          {nextArrival && !((turnover?.checkin || arrivalShown) && nextArrival.kind === 'guest' && nextArrival.sameDay) && (() => {
             const n = nextArrival
             if (n.kind === 'none') {
               return <Text style={{ fontSize: 12, color: '#6B7280', marginTop: 6 }}>🔑 {t('next_arrival_none')}</Text>
