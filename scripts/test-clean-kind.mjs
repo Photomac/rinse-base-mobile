@@ -15,6 +15,10 @@
 //   • a back-to-back is its own pill (b2bTag), not a part of the line: the
 //     window ("⚡ Back-to-back · 5h"), coloured by the sync's thresholds
 //     (Top Tier Property Care, 2026-12-18: grey text was easy to miss);
+//   • a clean on the day its next guest arrives, with nobody due out, is not
+//     a back-to-back: it gets the blue "🔑 Guest arrives · 4:00 PM" pill, read
+//     on the property's clock, in the crew's language (Busy Bees, 2026-12-26:
+//     theirs read "⚡ Back-to-back · 5h");
 // and, in the screens, that Home's day read and Schedule's read fetch the
 // service through the FK-named embed, that both cards print kindParts(), and
 // that both show the pill beside the time.
@@ -31,7 +35,7 @@ function check(name, got, want) {
   ok ? pass++ : fail++
   console.log(`${ok ? '✓' : '✗'}  ${name}${ok ? '' : ` — got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`}`)
 }
-const { kindParts, serviceName, saysTurnover, b2bTag, windowText } = await import(join(repo, 'src/lib/cleanKind.ts'))
+const { kindParts, serviceName, saysTurnover, b2bTag, windowText, arrivalDayCheckin, arrivalText } = await import(join(repo, 'src/lib/cleanKind.ts'))
 
 const EN = { turnover: 'Turnover', backToBack: 'Back-to-back' }
 const ES = { turnover: 'Entre huéspedes', backToBack: 'Mismo día' }
@@ -128,6 +132,51 @@ check(`no service → the old Home line, all ${shapes.length} shapes`,
   shapes.filter(j => home('10:00 AM', j) !== oldHome('10:00 AM', j)), [])
 check(`…and the pill shows exactly where the line used to say Back-to-back (window set), all ${shapes.length} shapes`,
   shapes.filter(j => (b2bTag(j, 'Back-to-back') !== null) !== (j.window_minutes != null)), [])
+
+// ── the arrival-day clean (Busy Bees, 2026-12-26) ────────────────────────────
+// The database stores it as the check-in on the clean's own day with no window
+// (web migration 20261226190000_arrival_day_clean). 8 AM and 4 PM in New York
+// on Sunday 27 December.
+if (typeof arrivalDayCheckin !== 'function' || typeof arrivalText !== 'function') {
+  check('lib/cleanKind knows the arrival-day clean', false, true)
+} else {
+  const dayIn = zone => at => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(at))
+  const NY = dayIn('America/New_York')
+  const taber = { job_type: 'clean', is_turnover: true, window_minutes: null, scheduled_start: '2026-12-27T13:00:00Z', checkin_time: '2026-12-27T21:00:00Z' }
+  check('Taber Hill: a guest arrives on the clean\'s day, no window → arrival-day', arrivalDayCheckin(taber, NY), '2026-12-27T21:00:00Z')
+  check('… and it is not a back-to-back', b2bTag(taber, EN.backToBack), null)
+  check('a same-day turnover (a window) keeps its own pill and is not arrival-day',
+    [arrivalDayCheckin({ ...taber, window_minutes: 300 }, NY), b2bTag({ ...taber, window_minutes: 300 }, EN.backToBack)?.text], [null, '⚡ Back-to-back · 5h'])
+  check('a check-in on another day → nothing', arrivalDayCheckin({ ...taber, checkin_time: '2026-12-28T21:00:00Z' }, NY), null)
+  check('no check-in on the row (a row cached before the column was read) → nothing', [arrivalDayCheckin({ ...taber, checkin_time: undefined }, NY), arrivalDayCheckin({ ...taber, checkin_time: null }, NY)], [null, null])
+  check('not a turnover → nothing', arrivalDayCheckin({ ...taber, is_turnover: false }, NY), null)
+  // 8 PM in Honolulu on the 27th is 1 AM on the 28th in New York.
+  const evening = { ...taber, scheduled_start: '2026-12-28T06:00:00Z', checkin_time: '2026-12-28T02:00:00Z' }
+  check('the day is the property\'s: Honolulu yes, New York no',
+    [arrivalDayCheckin(evening, dayIn('Pacific/Honolulu')), arrivalDayCheckin(evening, NY)], [evening.checkin_time, null])
+  check('a clock that can\'t name the day → nothing', arrivalDayCheckin(taber, () => ''), null)
+  check('the pill: key, the crew\'s words, the check-in', arrivalText('Guest arrives', '4:00 PM'), '🔑 Guest arrives · 4:00 PM')
+  check('Spanish and Portuguese', [arrivalText('Llega el huésped', '4:00 p. m.'), arrivalText('Hóspede chega', '16:00')], ['🔑 Llega el huésped · 4:00 p. m.', '🔑 Hóspede chega · 16:00'])
+
+  const pill = readFileSync(join(repo, 'src/components/B2BPill.tsx'), 'utf8')
+  check('a card with no back-to-back pill tries the arrival pill, so both screens get it', pill.includes('if (!tag) return <ArrivalPill job={job} style={style} />'), true)
+  check('the arrival pill reads the day and the time on the property\'s clock, in the app language',
+    [pill.includes('arrivalDayCheckin(job, iso => dayKey(iso, clockOf(job.client_addresses)))'),
+     pill.includes("arrivalText(t('guest_arrives'), fmtTimeAt(at, job.client_addresses, localeFor(lang)))")], [true, true])
+  check('blue, not one of the back-to-back colours', [/ARRIVAL_COLOR = '#2563EB'/.test(pill), /(DC2626|EA580C|D97706)/.test(pill.split('ARRIVAL_COLOR =')[1].split('export function B2BPill')[0])], [true, false])
+  const i18nSrc = readFileSync(join(repo, 'src/lib/i18n.ts'), 'utf8')
+  check('"Guest arrives" in English, Spanish and Portuguese',
+    ["guest_arrives: 'Guest arrives'", "guest_arrives: 'Llega el huésped'", "guest_arrives: 'Hóspede chega'"].map(x => i18nSrc.includes(x)), [true, true, true])
+  const selects = [/export const HOME_DAY_SELECT = '([^']+)'/.exec(readFileSync(join(repo, 'src/lib/jobReads.ts'), 'utf8'))?.[1] ?? '',
+    /export const SCHEDULE_JOB_SELECT = '([^']+)'/.exec(readFileSync(join(repo, 'src/lib/pushTap.ts'), 'utf8'))?.[1] ?? '']
+  check('Home\'s and Schedule\'s reads carry the check-in', selects.map(x => /\bwindow_minutes, checkin_time\b/.test(x)), [true, true])
+  const detail = readFileSync(join(repo, 'src/screens/JobDetailScreen.tsx'), 'utf8')
+  check('the job screen shows the pill from the clean\'s freshly read check-in and window',
+    [detail.includes("if ('checkin_time' in (jr as any)) setStayFacts({ checkin: (jr as any).checkin_time ?? null, window: (jr as any).window_minutes ?? null })"),
+     detail.includes('<ArrivalPill job={arrivalJob} style={{ marginTop: 8 }} />')], [true, true])
+  check('… and does not repeat the same check-in on the calendar line under it',
+    detail.includes("{nextArrival && !((turnover?.checkin || arrivalShown) && nextArrival.kind === 'guest' && nextArrival.sameDay) && (() => {"), true)
+}
 
 // ── screens ──────────────────────────────────────────────────────────────────
 const SERVICE = 'service_types!jobs_service_id_fkey(name)'

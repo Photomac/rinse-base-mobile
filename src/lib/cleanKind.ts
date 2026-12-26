@@ -28,6 +28,12 @@
 // day, and grey text on the kind line was easy to miss (Steven Toth,
 // 2026-12-18).
 //
+// An arrival-day clean has its own pill too, in blue: "🔑 Guest arrives ·
+// 4:00 PM" (arrivalDayCheckin). The next guest checks in that day and nobody
+// is due out, because the office moved the clean there from an earlier
+// checkout or made it by hand. It used to read "⚡ Back-to-back · 5h", a window
+// from a checkout that never happened that day (Busy Bees, 2026-12-26).
+//
 // No imports, so scripts/test-clean-kind.mjs can run it as is.
 
 export interface KindJob {
@@ -36,6 +42,9 @@ export interface KindJob {
   window_minutes?: number | null
   /** An inspection a guest arrives on: lib/sameDayCheckin. */
   same_day_checkin?: boolean
+  /** The next guest's check-in, when the database knows one (jobs.checkin_time). */
+  checkin_time?: string | null
+  scheduled_start?: string | null
   service_types?: { name?: string | null } | null
 }
 
@@ -98,4 +107,27 @@ export function b2bTag(job: KindJob, label: string): { text: string; tone: B2BTo
   }
   if (job.same_day_checkin) return { text: `⚡ ${label}`, tone: 'normal' }
   return null
+}
+
+/**
+ * The next guest's check-in when this is an arrival-day clean, else null: a
+ * turnover whose guest checks in on the clean's own day, with no window
+ * (nobody is due out that day, so there is no checkout to fit it after). The
+ * database stores it that way: jobs.checkin_time set, window_minutes null
+ * (flag_manual_b2b_jobs). A same-day turnover always carries a window, so a
+ * clean is never both.
+ *
+ * `dayOf` reads an instant's day on the property's clock (lib/timezone dayKey
+ * and clockOf): 8 PM in Hawaii is already tomorrow in New York. Passed in so
+ * this file keeps no imports.
+ */
+export function arrivalDayCheckin(job: KindJob, dayOf: (at: string) => string): string | null {
+  if (!job.is_turnover || job.window_minutes != null || !job.checkin_time || !job.scheduled_start) return null
+  const day = dayOf(job.checkin_time)
+  return !!day && day === dayOf(job.scheduled_start) ? job.checkin_time : null
+}
+
+/** "🔑 Guest arrives · 4:00 PM": the arrival-day pill, in the crew's words. */
+export function arrivalText(label: string, time: string): string {
+  return time ? `🔑 ${label} · ${time}` : `🔑 ${label}`
 }
