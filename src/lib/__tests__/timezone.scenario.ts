@@ -17,7 +17,7 @@
 //   · the day a clean is bucketed into must agree with the time printed on it,
 //     or we have traded one wrong answer for a different one.
 import {
-  setCurrentTz, setMultiMarket, clockOf, fmtTimeAt, fmtTimeRangeAt, fmtClockAt, zoneTag, sameClock, noteDayCleans, dayClocksOf, deviceTz, fmtDateTime, clockInTz, wallTimeInTz, fmtTime, fmtDate, fmtDatePart, dayKey, localDayKey,
+  setCurrentTz, setMultiMarket, clockOf, fmtTimeAt, fmtStayTimeAt, fmtTimeRangeAt, fmtClockAt, zoneTag, sameClock, noteDayCleans, dayClocksOf, deviceTz, fmtDateTime, clockInTz, wallTimeInTz, fmtTime, fmtDate, fmtDatePart, dayKey, localDayKey,
   startOfDayInTz, endOfDayInTz, startOfMonthInTz, isForeignTz,
 } from '../timezone'
 import type { DatePart } from '../timezone'
@@ -287,6 +287,27 @@ noteDayCleans(winter)
 setMultiMarket(false)
 setMultiMarket(true)
 ok('a shared phone: the last person\'s day is gone', fmtTimeAt('2026-11-04T16:00:00Z', michiganCity), '10:00 AM')
+
+// ── A guest's checkout beside a clean moved to another day ──────────────────
+// Busy Bees, 2026-12-26: guest out Sun 11:00 AM, clean moved to Mon noon. The
+// screen said "Guest checkout: 11:00 AM", read as that morning.
+start('America/New_York', 'America/New_York', false)
+const vermont = { timezone: null }
+const sunOut = '2026-12-27T16:00:00Z', monClean = '2026-12-28T17:00:00Z', monIn = '2026-12-28T21:00:00Z'
+const plain = (s: string) => s.replace(/[\u00a0\u202f]/g, ' ')
+ok('clean moved to the next day: the checkout names its day', fmtStayTimeAt(sunOut, monClean, vermont), 'Sun, Dec 27 · 11:00 AM')
+ok('the next guest arrives on the clean\'s day: just the time', fmtStayTimeAt(monIn, monClean, vermont), '4:00 PM')
+ok('clean on checkout day: exactly as before', fmtStayTimeAt(sunOut, '2026-12-27T17:00:00Z', vermont), fmtTimeAt(sunOut, vermont))
+ok('in Spanish', plain(fmtStayTimeAt(sunOut, monClean, vermont, 'es-MX')).startsWith('dom'), true)
+ok('in Portuguese', plain(fmtStayTimeAt(sunOut, monClean, vermont, 'pt-BR')).startsWith('dom'), true)
+ok('no checkout time: blank', fmtStayTimeAt(null, monClean, vermont), '')
+ok('no clean time to compare: just the time', fmtStayTimeAt(sunOut, null, vermont), '11:00 AM')
+// 8:00 PM Sunday in New York is already Monday in Lisbon: the phone's day must not count.
+phoneIn('Europe/Lisbon')
+ok('a phone abroad doesn\'t turn the same day into another', fmtStayTimeAt(sunOut, '2026-12-28T01:00:00Z', vermont), '11:00 AM')
+// A home an hour ahead of its company: 11:30 PM Sunday Central is Monday there.
+start('America/Chicago', 'America/Chicago')
+ok('the day is the property\'s own', fmtStayTimeAt('2026-12-28T05:30:00Z', '2026-12-28T17:00:00Z', { timezone: 'America/New_York' }), '12:30 AM EST')
 
 setMultiMarket(false)
 phoneIn('Europe/Lisbon')
