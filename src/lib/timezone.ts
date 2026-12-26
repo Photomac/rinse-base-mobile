@@ -185,6 +185,27 @@ export function fmtTimeAt(input: Date | string | null | undefined, address: HasC
   return tag ? `${time} ${tag}` : time
 }
 
+/**
+ * A guest's checkout or check-in on a clean's screen: '10:00 AM' when it is on
+ * the clean's own day, 'Sun, Dec 27 · 10:00 AM' when it isn't. A clean moved to
+ * the day after checkout read "Guest checkout: 10:00 AM", as if the guest were
+ * leaving that morning, so crew waited on an empty home (Busy Bees, 2026-12-26).
+ */
+export function fmtStayTimeAt(
+  input: Date | string | null | undefined,
+  cleanStart: Date | string | null | undefined,
+  address: HasClock,
+  locale = 'en-US',
+): string {
+  const time = fmtTimeAt(input, address, locale)
+  const clock = clockOf(address)
+  const day = dayKey(input, clock)
+  const cleanDay = dayKey(cleanStart, clock)
+  if (!time || !cleanDay || day === cleanDay) return time
+  // `day` is already the property's own date: date-only, so no zone shifts it.
+  return `${fmtDate(day, locale, { weekday: 'short' })} · ${time}`
+}
+
 /** A clean's start and end on its property's clock, naming the zone once: '11:00 AM – 2:00 PM EST'. */
 export function fmtTimeRangeAt(
   start: Date | string | null | undefined,

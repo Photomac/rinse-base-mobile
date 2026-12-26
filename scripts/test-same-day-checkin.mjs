@@ -68,5 +68,14 @@ for (const [file, call, risk] of [
   ok(`${file} checks before it saves`, s.includes(risk) && s.indexOf(risk) < s.indexOf(`style: 'destructive', onPress: () => ${call}`))
   ok(`${file} saves only on Remove`, s.includes(`{ text: t('issue_remove_btn'), style: 'destructive', onPress: () => ${call} }`) && s.includes(`if (!risk) { ${call}; return }`))
 }
+// A clean moved off the checkout day names the day its guest left (Busy Bees,
+// 2026-12-26). fmtStayTimeAt's own cases are in scripts/test-timezone.mjs.
+{
+  const s = src('src/screens/JobDetailScreen.tsx')
+  for (const [label, at] of [['guest_checkout', 'turnover.checkout'], ['next_checkin', 'turnover.checkin']]) {
+    ok(`JobDetailScreen: ${label} is read against the clean's own day`,
+      s.includes(`{t('${label}')}: {fmtStayTimeAt(${at}, job.scheduled_start, job.client_addresses, locale)}`))
+  }
+}
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)

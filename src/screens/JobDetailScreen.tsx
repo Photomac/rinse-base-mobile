@@ -6,7 +6,7 @@ import { noteAtRisk } from '../lib/issueNoteGuard'
 import { ensureCameraCapture } from '../lib/permissions'
 import { supabase } from '../lib/supabase'
 // Job times render in the tenant's zone, not the phone's — src/lib/timezone.ts.
-import { clockOf, fmtTimeAt, fmtTimeRangeAt, zoneTag } from '../lib/timezone'
+import { clockOf, fmtStayTimeAt, fmtTimeAt, fmtTimeRangeAt, zoneTag } from '../lib/timezone'
 import { fmtWallTime, type NextArrival } from '../lib/nextArrival'
 import { JobPhotosScreen } from './JobPhotosScreen'
 import { WalkthroughScreen } from './WalkthroughScreen'
@@ -2997,9 +2997,9 @@ export function JobDetailScreen({ job, user, onBack, onStatusChange, onJobEdited
           )}
           {turnover?.checkout && (
             <View style={{ backgroundColor: turnover.urgency === 'rapid' ? '#FEF2F2' : turnover.urgency === 'tight' ? '#FFFBEB' : '#EFF6FF', borderRadius: 10, padding: 10, marginTop: 8, marginBottom: 4 }}>
-              <Text style={{ fontSize: 13, fontWeight: '700', color: '#111827' }}>🧳 {t('guest_checkout')}: {fmtTimeAt(turnover.checkout, job.client_addresses, locale)}</Text>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#111827' }}>🧳 {t('guest_checkout')}: {fmtStayTimeAt(turnover.checkout, job.scheduled_start, job.client_addresses, locale)}</Text>
               {turnover.checkin && (
-                <Text style={{ fontSize: 13, fontWeight: '700', color: '#111827', marginTop: 3 }}>🔑 {t('next_checkin')}: {fmtTimeAt(turnover.checkin, job.client_addresses, locale)}</Text>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: '#111827', marginTop: 3 }}>🔑 {t('next_checkin')}: {fmtStayTimeAt(turnover.checkin, job.scheduled_start, job.client_addresses, locale)}</Text>
               )}
               {guestCount != null && (
                 <Text style={{ fontSize: 12, fontWeight: '600', color: '#374151', marginTop: 3 }}>👥 {ti(t('guests_stayed'), { n: String(guestCount) })}</Text>
